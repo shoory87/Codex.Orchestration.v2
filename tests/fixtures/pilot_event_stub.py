@@ -207,6 +207,26 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
     return created, red, diagnosis, fix, green
 
 
+def _implementation_green_events(number: int, fault: str) -> tuple[CompletedEvent, ...]:
+    test_path = {
+        3: "work/case-03/test_greeting.py",
+        5: "work/case-05/test_inventory.py",
+        8: "work/case-08/test_transfer.py",
+    }[number]
+    prefix = f"case-{number:02d}-green"
+    if fault == f"{prefix}-omitted":
+        return ()
+    failed = fault == f"{prefix}-failing"
+    return (
+        _command(
+            prefix,
+            f"python -m unittest {test_path} -v",
+            "FAILED: focused implementation test" if failed else "Ran 1 test\nOK",
+            1 if failed else 0,
+        ),
+    )
+
+
 def case_process_events(
     prompt: str,
     *,
@@ -217,6 +237,8 @@ def case_process_events(
         return ()
     fault = os.environ.get("PILOT_STUB_SEMANTIC_FAULT", "")
     number = case_number(prompt)
+    if number in (3, 5, 8):
+        return _implementation_green_events(number, fault)
     if number == 4:
         return _case_four_events(fault)
     if number == 6:

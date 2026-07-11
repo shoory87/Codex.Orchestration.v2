@@ -98,6 +98,7 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             "dispatch-rollout-started",
             "dispatch-rollout-completed",
             "dispatch-ephemeral",
+            "dispatch-payload-after-outer",
             "dispatch-oversized-line",
             "dispatch-excessive-records",
             "dispatch-reparse-rollout",
@@ -213,5 +214,26 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
                 row = self.read_rows(run_id)[0]
                 self.assertEqual(row["event_validation_ok"], "True")
                 self.assertEqual(row["final_validation_ok"], "True")
+                self.assertEqual(row["telemetry_validation_ok"], "True")
+                self.assertEqual(row["case_validation_ok"], "False")
+
+    def test_requires_green_process_evidence_for_every_implementation_case(self) -> None:
+        faults = tuple(
+            (case, f"case-{case:02d}-green-{kind}")
+            for case in (3, 5, 8)
+            for kind in ("omitted", "failing")
+        )
+        for case, fault in faults:
+            with self.subTest(case=case, fault=fault):
+                run_id = f"green-evidence-{case:02d}-{fault.rsplit('-', 1)[1]}"
+                mode = "orchestrated" if case == 3 else "baseline"
+
+                result = self.run_runner(
+                    "-Mode", mode, "-Cases", str(case), "-RunId", run_id,
+                    environment={"PILOT_STUB_SEMANTIC_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                row = self.read_rows(run_id)[0]
                 self.assertEqual(row["telemetry_validation_ok"], "True")
                 self.assertEqual(row["case_validation_ok"], "False")

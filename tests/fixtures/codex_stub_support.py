@@ -113,6 +113,7 @@ def _write_rollout(
     )
     timestamp_mode = os.environ.get("PILOT_STUB_TIMESTAMP_MODE", "")
     started_at = started.isoformat().replace("+00:00", "Z")
+    payload_started_at = (started - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
     completed_at = completed.isoformat().replace("+00:00", "Z")
     if timestamp_mode == "missing":
         started_at = ""
@@ -127,7 +128,7 @@ def _write_rollout(
             "payload": {
                 "id": thread_id,
                 "session_id": thread_id,
-                "timestamp": started_at,
+                "timestamp": payload_started_at,
                 "cwd": str(workspace),
                 "source": "exec",
                 "is_ephemeral": False,

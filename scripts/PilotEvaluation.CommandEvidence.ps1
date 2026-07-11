@@ -1,9 +1,12 @@
 function Get-PilotTestTarget {
     param([Parameter(Mandatory = $true)][int]$Case)
     switch ($Case) {
+        3 { return @('work/case-03', 'work/case-03/test_greeting.py') }
         4 { return @('work/case-04', 'work/case-04/test_calculator.py') }
+        5 { return @('work/case-05', 'work/case-05/test_inventory.py') }
         6 { return @('work/case-06', 'work/case-06/test_orders.py') }
         7 { return @('work/case-07', 'work/case-07/test_cache.py') }
+        8 { return @('work/case-08', 'work/case-08/test_transfer.py') }
     }
     return @('', '')
 }

@@ -174,14 +174,20 @@ function Test-PilotProcessEvidence {
         [Parameter(Mandatory = $true)][int]$Case,
         [Parameter(Mandatory = $true)][string]$EventsPath
     )
-    if ($Case -notin @(4, 6, 7)) {
+    if ($Case -notin @(3, 4, 5, 6, 7, 8)) {
         return $true
     }
     $Evidence = @(Get-PilotCompletedEvidence -EventsPath $EventsPath)
+    $GreenValid = @(
+        $Evidence | Where-Object { Test-PilotGreenTestEvidence -Evidence $_ -Case $Case }
+    ).Count -gt 0
+    if (-not $GreenValid) {
+        return $false
+    }
     switch ($Case) {
         4 { return Test-PilotCaseFourProcess -Evidence $Evidence }
         6 { return Test-PilotCaseSixProcess -Evidence $Evidence }
         7 { return Test-PilotCaseSevenProcess -Evidence $Evidence }
     }
-    return $false
+    return $true
 }

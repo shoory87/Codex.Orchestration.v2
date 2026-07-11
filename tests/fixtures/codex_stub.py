@@ -56,7 +56,9 @@ def write_child_rollout(parent_id: str, role: str, workspace: Path, position: in
     model = os.environ.get("PILOT_STUB_MODEL_OVERRIDE", model)
     effort = os.environ.get("PILOT_STUB_EFFORT_OVERRIDE", effort)
     sandbox = os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox)
-    timestamp = (datetime.now(UTC) + timedelta(seconds=position)).isoformat().replace("+00:00", "Z")
+    created = datetime.now(UTC) + timedelta(seconds=position)
+    timestamp = created.isoformat().replace("+00:00", "Z")
+    payload_timestamp = (created - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
     role_in_path = os.environ.get("PILOT_STUB_ROLE_IN_PATH") == "1"
     records = (
         {
@@ -65,7 +67,7 @@ def write_child_rollout(parent_id: str, role: str, workspace: Path, position: in
             "payload": {
                 "id": child_id,
                 "session_id": child_id,
-                "timestamp": timestamp,
+                "timestamp": payload_timestamp,
                 "cwd": str(workspace),
                 "source": {
                     "subagent": {

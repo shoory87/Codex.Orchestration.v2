@@ -210,16 +210,18 @@ function Read-PilotRolloutEvidence {
     $DispatchStarted = [DateTimeOffset]::MinValue
     $DispatchCompleted = [DateTimeOffset]::MinValue
     $MetaStarted = [DateTimeOffset]::MinValue
+    $MetaPayloadStarted = [DateTimeOffset]::MinValue
     $RolloutCompleted = [DateTimeOffset]::MinValue
     $TimesValid = [DateTimeOffset]::TryParse([string]$Dispatch.started_at, [ref]$DispatchStarted) -and
         [DateTimeOffset]::TryParse([string]$Dispatch.completed_at, [ref]$DispatchCompleted) -and
         [DateTimeOffset]::TryParse($State.meta_timestamp, [ref]$MetaStarted) -and
+        [DateTimeOffset]::TryParse($State.meta_payload_timestamp, [ref]$MetaPayloadStarted) -and
         [DateTimeOffset]::TryParse($State.completion_timestamp, [ref]$RolloutCompleted)
     $Valid = $State.metadata_count -eq 1 -and
         $State.meta_id -ceq $Dispatch.thread_id -and
         $State.meta_session_id -ceq $Dispatch.thread_id -and
         $State.meta_ephemeral_valid -and
-        $State.meta_payload_timestamp -ceq $State.meta_timestamp -and
+        $MetaPayloadStarted -le $MetaStarted -and
         $State.context_count -gt 0 -and $State.contexts_valid -and
         $State.completion_count -eq 1 -and $State.completion_type -ceq 'task_complete' -and
         $TimesValid -and $DispatchStarted -eq $MetaStarted -and $DispatchCompleted -eq $RolloutCompleted

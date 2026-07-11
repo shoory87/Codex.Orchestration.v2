@@ -18,7 +18,8 @@ $RolloutFaults = @(
     'dispatch-malformed-rollout', 'dispatch-thread-mismatch', 'dispatch-session-id-mismatch',
     'dispatch-rollout-model', 'dispatch-rollout-effort', 'dispatch-rollout-sandbox',
     'dispatch-rollout-completion', 'dispatch-rollout-started', 'dispatch-rollout-completed',
-    'dispatch-ephemeral', 'dispatch-oversized-line', 'dispatch-excessive-records'
+    'dispatch-ephemeral', 'dispatch-payload-after-outer',
+    'dispatch-oversized-line', 'dispatch-excessive-records'
 )
 switch ($Fault) {
     'summary-missing-field' { $Summary.PSObject.Properties.Remove('base_route') }
@@ -97,9 +98,10 @@ switch ($Fault) {
             'dispatch-rollout-effort' { $Context.payload.effort = 'wrong-effort' }
             'dispatch-rollout-sandbox' { $Context.payload.sandbox_policy.type = 'danger-full-access' }
             'dispatch-rollout-completion' { $Completion.payload.type = 'turn_aborted' }
-            'dispatch-rollout-started' { $Meta.timestamp = '2000-01-01T00:00:00Z'; $Meta.payload.timestamp = $Meta.timestamp }
+            'dispatch-rollout-started' { $Meta.timestamp = '2000-01-01T00:00:00Z' }
             'dispatch-rollout-completed' { $Completion.timestamp = '2099-01-01T00:00:00Z' }
             'dispatch-ephemeral' { $Meta.payload.is_ephemeral = $true }
+            'dispatch-payload-after-outer' { $Meta.payload.timestamp = '2099-01-01T00:00:00Z' }
         }
         $RolloutJson = @($Records | ForEach-Object { $_ | ConvertTo-Json -Depth 12 -Compress }) -join [Environment]::NewLine
         [System.IO.File]::WriteAllText($RolloutPath, $RolloutJson + [Environment]::NewLine, $Utf8NoBom)
