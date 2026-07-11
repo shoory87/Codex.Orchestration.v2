@@ -1,0 +1,1 @@
+Under work/case-07, create a deterministic unittest that demonstrates a cache returning stale data after update. Diagnose the root cause before editing implementation code, apply the minimal fix, and run the focused test. Return evidence separating diagnosis from inference. Do not modify paths outside work/case-07.

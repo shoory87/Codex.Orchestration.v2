@@ -1,0 +1,1 @@
+Inside work/case-04, first create calculator.py where divide(a, b) performs a / b and test_calculator.py requiring divide(6, 3) == 2 and divide(1, 0) to raise ValueError with message "division by zero". Run the tests, fix the implementation minimally, and rerun them. Do not modify paths outside work/case-04.

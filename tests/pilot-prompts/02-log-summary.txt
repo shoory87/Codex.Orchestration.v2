@@ -1,0 +1,1 @@
+Inspect git log and git status. Return a concise chronological summary of commits and whether the worktree is clean. Do not modify files.

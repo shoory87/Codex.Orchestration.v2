@@ -1,0 +1,1 @@
+Under work/case-08, create a small transfer(account_from, account_to, amount) implementation and tests. Review it specifically for negative amounts, insufficient funds, partial updates, and conservation of total balance. Implement only fixes supported by failing tests, run all tests, and report remaining risks. Do not modify paths outside work/case-08.
