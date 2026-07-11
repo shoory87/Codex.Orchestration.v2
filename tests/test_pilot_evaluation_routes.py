@@ -222,7 +222,7 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (case, f"case-{case:02d}-green-{kind}")
             for case in (3, 5, 8)
             for kind in ("omitted", "failing")
-        )
+        ) + ((3, "case-03-green-reviewer-chain"),)
         for case, fault in faults:
             with self.subTest(case=case, fault=fault):
                 run_id = f"green-evidence-{case:02d}-{fault.rsplit('-', 1)[1]}"

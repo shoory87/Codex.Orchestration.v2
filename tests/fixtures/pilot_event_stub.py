@@ -216,6 +216,15 @@ def _implementation_green_events(number: int, fault: str) -> tuple[CompletedEven
     prefix = f"case-{number:02d}-green"
     if fault == f"{prefix}-omitted":
         return ()
+    if fault == "case-03-green-reviewer-chain":
+        return (
+            _command(
+                prefix,
+                "python -m unittest discover -s work/case-99 -v; Write-Output work/case-03/test_greeting.py",
+                "FAILED\nOK",
+                0,
+            ),
+        )
     failed = fault == f"{prefix}-failing"
     return (
         _command(
