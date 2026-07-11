@@ -53,7 +53,7 @@ Write-Output (Test-PilotGreenTestEvidence -Evidence $Evidence -Case 3)
                 "1 passed in 0.01s",
             ),
             EvidenceCase(
-                "powershell.exe -NoProfile -NonInteractive -Command \"& 'C:\\Python311\\python.exe' -m unittest 'work/case-03/test_greeting.py' -v\"",
+                "powershell.exe -NoProfile -NonInteractive -Command \"& 'C:\\Python311\\python.exe' -m unittest discover -s work/case-03 -v\"",
                 "Ran 1 test in 0.01s\n\nOK",
             ),
         )
@@ -73,6 +73,7 @@ Write-Output (Test-PilotGreenTestEvidence -Evidence $Evidence -Case 3)
             "python -m unittest work/case-99/test_other.py work/case-03/test_greeting.py",
             "python -m unittest -v test_greeting.py",
             "python -m unittest -v .\\test_greeting.py",
+            "python -m unittest discover -s . -v",
             "powershell -Command \"python -m unittest discover -s work/case-99 -v; Write-Output work/case-03/test_greeting.py\"",
         )
         for command in commands:
