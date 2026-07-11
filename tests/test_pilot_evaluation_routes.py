@@ -137,6 +137,8 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (7, "case-07-diagnosis-keyword"),
             (7, "case-07-diagnosis-json-echo"),
             (7, "case-07-diagnosis-python-no-import"),
+            (7, "case-07-diagnosis-fabricated-json"),
+            (7, "case-07-diagnosis-partial-sequence"),
             (7, "case-07-trivial-test"),
             (8, "case-08-trivial-test"),
         )

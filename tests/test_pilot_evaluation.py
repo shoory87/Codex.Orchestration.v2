@@ -30,6 +30,23 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         self.assertTrue(all("case_validation_ok" in row for row in rows))
         self.assertTrue(all(row["case_validation_ok"] == "True" for row in rows))
 
+    def test_accepts_real_cache_diagnosis_output(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "7",
+            "-RunId",
+            "cache-diagnosis-lines",
+            environment={"PILOT_STUB_DIAGNOSIS_FORMAT": "lines"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            self.read_rows("cache-diagnosis-lines")[0]["case_validation_ok"],
+            "True",
+        )
+
     def test_accepts_comma_delimited_cases_on_windows_powershell(self) -> None:
         result = self.run_runner("-Mode", "all", "-Cases", "1,3", "-RunId", "binding")
 

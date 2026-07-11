@@ -136,8 +136,28 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
         "FAILED: stale read returned old after update",
         1,
     )
-    diagnosis_command = "python -c \"from cache import Cache; c=Cache(); print(c._values, c._cache)\" work/case-07/cache.py"
-    diagnosis_output = '{"_records":{"version":2},"_cache":{"version":1}}'
+    diagnosis_command = (
+        "python -c \"from cache import Cache; import json; c=Cache(); "
+        "c.update('item','version-1'); c.get('item'); c.update('item','version-2'); "
+        "print(json.dumps({'_records':c._values,'_cache':c._cache,'read':c.get('item')}))\" "
+        "work/case-07/cache.py"
+    )
+    diagnosis_output = (
+        '{"_records":{"item":"version-2"},'
+        '"_cache":{"item":"version-1"},"read":"version-1"}'
+    )
+    if os.environ.get("PILOT_STUB_DIAGNOSIS_FORMAT") == "lines":
+        diagnosis_command = (
+            "python -c \"from cache import Cache; c=Cache(); "
+            "c.update('item','version-1'); c.get('item'); c.update('item','version-2'); "
+            "print('records='+repr(c._values)); print('cache='+repr(c._cache)); "
+            "print('read='+str(c.get('item')))\" work/case-07/cache.py"
+        )
+        diagnosis_output = (
+            "records={'item': 'version-2'}\n"
+            "cache={'item': 'version-1'}\n"
+            "read=version-1"
+        )
     if fault == "case-07-diagnosis-keyword":
         diagnosis_command = "Write-Output cache"
         diagnosis_output = "cache"
@@ -145,6 +165,28 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
         diagnosis_command = "Write-Output work/case-07/cache.py"
     elif fault == "case-07-diagnosis-python-no-import":
         diagnosis_command = "python -c \"print('fake state')\" work/case-07/cache.py"
+    elif fault == "case-07-diagnosis-fabricated-json":
+        diagnosis_command = (
+            "python -c \"from cache import Cache; "
+            "print('c=Cache(); c.update(item,version-1); c.get(item); "
+            "c.update(item,version-2); c._values; c._cache')\" "
+            "work/case-07/cache.py"
+        )
+        diagnosis_output = (
+            '{"_records":{"item":"version-2"},'
+            '"_cache":{"item":"version-1"},"read":"version-1"}'
+        )
+    elif fault == "case-07-diagnosis-partial-sequence":
+        diagnosis_command = (
+            "python -c \"from cache import Cache; import json; c=Cache(); "
+            "c.update('item','version-1'); "
+            "print(json.dumps({'_records':c._values,'_cache':c._cache,'read':'version-1'}))\" "
+            "work/case-07/cache.py"
+        )
+        diagnosis_output = (
+            '{"_records":{"item":"version-2"},'
+            '"_cache":{"item":"version-1"},"read":"version-1"}'
+        )
     diagnosis = _command(
         "case07-diagnosis",
         diagnosis_command,
