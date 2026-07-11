@@ -26,7 +26,10 @@
 
 **Files:**
 - Create: `scripts/CodexOrchestration.Common.ps1`
+- Create: `scripts/CodexOrchestration.Session.ps1`
 - Create: `tests/test_wrapper_role_session.py`
+- Create: `tests/wrapper_test_support.py`
+- Create: `tests/fixtures/codex_stub_support.py`
 - Modify: `tests/fixtures/codex_stub.py`
 - Modify: `tests/pilot_evaluation_test_support.py`
 
@@ -88,7 +91,7 @@ Reject an unknown role, missing file, missing key, empty instructions, or a path
 
 - [ ] **Step 5: Implement one role invocation**
 
-`Invoke-CodexRoleSession` must build a self-contained prompt with this invariant:
+`Invoke-CodexRoleSession` in `CodexOrchestration.Session.ps1` must build a self-contained prompt with this invariant:
 
 ```text
 Do not spawn or use subagents. Act only as the requested role.
@@ -120,7 +123,7 @@ Expected: all commands exit 0.
 - [ ] **Step 8: Commit Task 1**
 
 ```powershell
-git add scripts/CodexOrchestration.Common.ps1 tests/test_wrapper_role_session.py tests/fixtures/codex_stub.py tests/pilot_evaluation_test_support.py
+git add scripts/CodexOrchestration.Common.ps1 scripts/CodexOrchestration.Session.ps1 tests/test_wrapper_role_session.py tests/wrapper_test_support.py tests/fixtures/codex_stub.py tests/fixtures/codex_stub_support.py tests/pilot_evaluation_test_support.py
 git commit -m "Add role-specific Codex session runner"
 ```
 
@@ -133,8 +136,10 @@ git commit -m "Add role-specific Codex session runner"
 - Create: `schemas/reviewer-output.schema.json`
 - Create: `tests/test_wrapper_routes.py`
 - Modify: `scripts/CodexOrchestration.Common.ps1`
+- Modify: `scripts/CodexOrchestration.Session.ps1`
 - Modify: `tests/fixtures/codex_stub.py`
-- Modify: `tests/pilot_evaluation_test_support.py`
+- Modify: `tests/fixtures/codex_stub_support.py`
+- Modify: `tests/wrapper_test_support.py`
 
 **Interfaces:**
 - Consumes: `Invoke-CodexRoleSession`, an ordered route, a task prompt, a workspace, and an owned output directory.
@@ -214,7 +219,7 @@ Expected: all commands exit 0.
 - [ ] **Step 9: Commit Task 2**
 
 ```powershell
-git add scripts/Invoke-CodexOrchestration.ps1 scripts/CodexOrchestration.Common.ps1 schemas/reviewer-output.schema.json tests/test_wrapper_routes.py tests/fixtures/codex_stub.py tests/pilot_evaluation_test_support.py
+git add scripts/Invoke-CodexOrchestration.ps1 scripts/CodexOrchestration.Common.ps1 scripts/CodexOrchestration.Session.ps1 schemas/reviewer-output.schema.json tests/test_wrapper_routes.py tests/fixtures/codex_stub.py tests/fixtures/codex_stub_support.py tests/wrapper_test_support.py
 git commit -m "Add deterministic wrapper route controller"
 ```
 
@@ -285,7 +290,7 @@ README and design/evaluation docs must explain:
 ```powershell
 python -m unittest discover -s tests -v
 python scripts\validate_orchestration.py --scope all
-powershell -NoProfile -Command "$files = @('scripts/Invoke-PilotEvaluation.ps1','scripts/CodexOrchestration.Common.ps1','scripts/Invoke-CodexOrchestration.ps1'); foreach ($file in $files) { $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count -ne 0) { exit 1 } }"
+powershell -NoProfile -Command "$files = @('scripts/Invoke-PilotEvaluation.ps1','scripts/CodexOrchestration.Common.ps1','scripts/CodexOrchestration.Session.ps1','scripts/Invoke-CodexOrchestration.ps1'); foreach ($file in $files) { $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null; if ($errors.Count -ne 0) { exit 1 } }"
 git diff --check
 ```
 

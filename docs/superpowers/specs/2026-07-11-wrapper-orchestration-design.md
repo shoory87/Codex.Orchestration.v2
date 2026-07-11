@@ -48,7 +48,11 @@ The original Sol/high/read-only main recommendation remains useful for native in
 
 ### `scripts/CodexOrchestration.Common.ps1`
 
-Owns role contract parsing, prompt construction, child environment isolation, one role-session invocation, JSONL validation, and persisted rollout inspection. It returns a structured role result and never decides the overall route.
+Owns workspace path safety, role contract parsing, and session-file discovery.
+
+### `scripts/CodexOrchestration.Session.ps1`
+
+Owns prompt construction, child environment isolation, one role-session invocation, JSONL validation, and persisted rollout inspection. It returns a structured role result and never decides the overall route.
 
 ### `scripts/Invoke-CodexOrchestration.ps1`
 
@@ -112,6 +116,8 @@ Deterministic tests use the existing executable Codex stub and a real temporary 
 - reviewer approval, one recovery, and second-rejection failure;
 - independent workspace isolation and aggregate artifact paths;
 - UTF-8 boundary preservation.
+
+Wrapper-specific Python fixtures live in `tests/wrapper_test_support.py`, while reusable executable-stub behavior lives in `tests/fixtures/codex_stub_support.py`. This keeps each support module below the 250-pure-line ceiling before the recovery and evaluator tasks add more behavior.
 
 After deterministic review, live acceptance runs the same six smoke rows as before: baseline and wrapper-orchestrated modes for cases 01, 03, and 07. The full sixteen-row matrix runs only when all smoke gates pass.
 
