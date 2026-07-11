@@ -38,13 +38,13 @@ Start with three smoke cases:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluation.ps1 -Mode all -Cases 1,3,7
 ```
 
-After inspecting their JSONL event streams, run all eight cases:
+Run all eight cases only after the smoke run satisfies every preflight gate: six zero-exit summary rows, unique pristine workspaces for every mode/case, valid JSON on every nonblank event line, separate diagnostics, complete child dispatch records (requested role, actual agent/thread, model, reasoning, sandbox, timestamps, and completion), expected routes, and writes confined to each isolated workspace.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluation.ps1 -Mode all
 ```
 
-Results are written to ignored `work/pilot-results/`. See `docs/pilot-evaluation.md` for routing expectations and the acceptance gate.
+Each invocation receives a unique run ID and writes to ignored `work/pilot-results/<run-id>/`. The runner exports `summary.csv` after all requested cases and exits nonzero if a child exits nonzero, JSON event validation fails, or required child telemetry is missing. See `docs/pilot-evaluation.md` for routing expectations and the acceptance gate.
 
 ## Rollback
 

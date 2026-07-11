@@ -5,7 +5,7 @@ Run each case twice:
 1. `baseline`: Sol `high`, workspace-write, and an explicit instruction not to use subagents.
 2. `orchestrated`: repository defaults plus an explicit `$codex-orchestrator` invocation.
 
-All generated files and model event logs stay under ignored `work/` paths.
+Every mode/case runs in a pristine isolated workspace. Generated files, pure JSONL model events, separate diagnostics, final responses, and child dispatch telemetry stay under ignored `work/pilot-results/<run-id>/` paths.
 
 ## Cases
 
@@ -32,4 +32,4 @@ All generated files and model event logs stay under ignored `work/` paths.
 
 ## Evidence
 
-`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream and one final response per mode and case, plus `work/pilot-results/summary.csv`. Inspect event streams to verify which agents and models actually ran; final messages alone are insufficient evidence.
+`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream, diagnostics log, final response, telemetry stream, and isolated workspace per mode/case, plus a run-scoped `summary.csv`. Telemetry is derived from persisted Codex child rollout records and must include requested role, actual agent/thread ID, model, reasoning effort, sandbox, timestamps, and completion. The full matrix is blocked if smoke telemetry is absent or incomplete; final messages alone are insufficient evidence.

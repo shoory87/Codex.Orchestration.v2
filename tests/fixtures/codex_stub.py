@@ -1,0 +1,134 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
+# ─── How to run ───
+# python tests/fixtures/codex_stub.py <codex arguments>
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+
+MODEL_BY_ROLE = {
+    "deep-reasoner": ("gpt-5.6-sol", "xhigh", "read-only"),
+    "worker": ("gpt-5.6-terra", "medium", "workspace-write"),
+    "runner": ("gpt-5.6-luna", "low", "read-only"),
+    "reviewer": ("gpt-5.6-terra", "high", "read-only"),
+}
+
+
+def option_value(arguments: list[str], name: str) -> str:
+    index = arguments.index(name)
+    return arguments[index + 1]
+
+
+def requested_roles(prompt: str) -> tuple[str, ...]:
+    if "Use $codex-orchestrator" not in prompt:
+        return ()
+    if "greeting.py" in prompt:
+        return ("worker", "reviewer")
+    if "cache returning stale data" in prompt:
+        return ("deep-reasoner", "worker", "reviewer")
+    return ("runner",)
+
+
+def write_child_rollout(parent_id: str, role: str, workspace: Path) -> None:
+    codex_home = Path(os.environ["CODEX_HOME"])
+    session_dir = codex_home / "sessions" / "2026" / "07" / "11"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    child_id = str(uuid4())
+    model, effort, sandbox = MODEL_BY_ROLE[role]
+    timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    records = (
+        {
+            "timestamp": timestamp,
+            "type": "session_meta",
+            "payload": {
+                "id": child_id,
+                "session_id": child_id,
+                "timestamp": timestamp,
+                "cwd": str(workspace),
+                "source": {
+                    "subagent": {
+                        "thread_spawn": {
+                            "parent_thread_id": parent_id,
+                            "agent_role": role,
+                            "agent_path": role,
+                        }
+                    }
+                },
+            },
+        },
+        {
+            "timestamp": timestamp,
+            "type": "turn_context",
+            "payload": {
+                "model": model,
+                "effort": effort,
+                "sandbox_policy": {"type": sandbox},
+            },
+        },
+        {
+            "timestamp": timestamp,
+            "type": "event_msg",
+            "payload": {"type": "task_complete"},
+        },
+    )
+    rollout = session_dir / f"rollout-{child_id}.jsonl"
+    rollout.write_text(
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+
+def main() -> int:
+    arguments = sys.argv[1:]
+    if arguments[:2] == ["features", "list"]:
+        print("multi_agent                          stable             true")
+        return 0
+    if not arguments or arguments[0] != "exec":
+        print("unsupported stub command", file=sys.stderr)
+        return 2
+
+    prompt = sys.stdin.read()
+    workspace = Path(option_value(arguments, "--cd"))
+    final_path = Path(option_value(arguments, "--output-last-message"))
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    final_path.write_text("STUB_OK\n", encoding="utf-8")
+    (final_path.parent / "captured-prompt.txt").write_text(prompt, encoding="utf-8")
+
+    if os.environ.get("PILOT_STUB_DIAGNOSTIC") == "1":
+        print("stub diagnostic", file=sys.stderr)
+
+    parent_id = str(uuid4())
+    if os.environ.get("PILOT_STUB_INVALID_JSON") == "1":
+        print("not-json")
+    else:
+        print(json.dumps({"type": "thread.started", "thread_id": parent_id}))
+        print(json.dumps({"type": "turn.completed"}))
+
+    marker_dir = workspace / "work" / "case-03"
+    if "greeting.py" in prompt:
+        if marker_dir.exists():
+            print("workspace was not pristine", file=sys.stderr)
+            return 3
+        marker_dir.mkdir(parents=True)
+        (marker_dir / "mode.txt").write_text(
+            "orchestrated" if "Use $codex-orchestrator" in prompt else "baseline",
+            encoding="utf-8",
+        )
+
+    if os.environ.get("PILOT_STUB_OMIT_TELEMETRY") != "1":
+        for role in requested_roles(prompt):
+            write_child_rollout(parent_id, role, workspace)
+
+    return int(os.environ.get("PILOT_STUB_EXIT_CODE", "0"))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
