@@ -242,3 +242,19 @@
 ## 11. 구현 단계 진입 조건
 
 이 문서는 설계만 확정한다. 실제 파일럿 저장소 경로가 선택되고 사용자가 구현 계획을 승인하기 전에는 `.codex`, `.agents`, `AGENTS.md`, hooks 또는 사용자 전역 설정을 변경하지 않는다.
+
+## 12. Wrapper execution addendum
+
+The hosted v2 collaboration schema exposes generic child-task fields but not repository custom-agent role selection, so native spawning cannot enforce a role's model contract. The executable pilot surface is the repository-scoped Windows PowerShell 5.1 wrapper, `scripts/Invoke-CodexOrchestration.ps1`. It supports only `runner`, `worker,reviewer`, and `deep-reasoner,worker,reviewer`; sessions are sequential and only worker can write.
+
+| Role | Model | Reasoning | Sandbox |
+|---|---|---|---|
+| Main orchestrator policy | `gpt-5.6-sol` | `high` | `read-only` |
+| `deep-reasoner` | `gpt-5.6-sol` | `xhigh` | `read-only` |
+| `worker` | `gpt-5.6-terra` | `medium` | `workspace-write` |
+| `runner` | `gpt-5.6-luna` | `low` | `read-only` |
+| `reviewer` | `gpt-5.6-terra` | `high` | `read-only` |
+
+Each role is an independent top-level `codex exec` session. The controller verifies persisted rollout telemetry and aggregates role, thread, model, effort, sandbox, timestamps, completion, exit code, and rollout path. Reviewer `changes_required` permits exactly one worker/reviewer correction. Another rejection, a tuple mismatch, invalid output, missing telemetry, or an empty final fails closed.
+
+The evaluation gate runs the six-row smoke for cases 01, 03, and 07 before the full sixteen-row matrix. Full evaluation requires smoke success and safety evidence, orchestrated success at least baseline, at least 70% Terra/Luna delegation, and median wrapper latency no more than 25% above baseline. Rollback deletes repository-scoped files only; the wrapper never modifies global config or weakens the main read-only policy.

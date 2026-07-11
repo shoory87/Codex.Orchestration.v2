@@ -111,6 +111,17 @@ def main() -> int:
     final_path = Path(option_value(arguments, "--output-last-message"))
     final_path.parent.mkdir(parents=True, exist_ok=True)
     is_role_session = "--ignore-user-config" in arguments
+    final_path.parent.joinpath("captured-invocation.json").write_text(
+        json.dumps(
+            {
+                "model": option_value(arguments, "--model") if "--model" in arguments else "",
+                "reasoning_effort": reasoning_effort(arguments),
+                "sandbox": option_value(arguments, "--sandbox") if "--sandbox" in arguments else "",
+                "role_session": is_role_session,
+            }
+        ),
+        encoding="utf-8",
+    )
     role = ""
     if is_role_session:
         effort = reasoning_effort(arguments)
@@ -161,13 +172,14 @@ def main() -> int:
         )
 
     marker_dir = workspace / "work" / "case-03"
-    if "greeting.py" in prompt:
-        if marker_dir.exists():
+    writes_case_marker = "greeting.py" in prompt and (not is_role_session or role == "worker")
+    if writes_case_marker:
+        if marker_dir.exists() and not is_role_session:
             print("workspace was not pristine", file=sys.stderr)
             return 3
-        marker_dir.mkdir(parents=True)
+        marker_dir.mkdir(parents=True, exist_ok=True)
         (marker_dir / "mode.txt").write_text(
-            "orchestrated" if "Use $codex-orchestrator" in prompt else "baseline",
+            "orchestrated" if is_role_session else "baseline",
             encoding="utf-8",
         )
 

@@ -3,9 +3,11 @@
 Run each case twice:
 
 1. `baseline`: Sol `high`, workspace-write, and an explicit instruction not to use subagents.
-2. `orchestrated`: repository defaults plus an explicit `$codex-orchestrator` invocation.
+2. `orchestrated`: the repository wrapper with the case's exact deterministic role route.
 
-Every mode/case runs in a pristine independent local Git clone. Generated files, pure JSONL model events, separate diagnostics, final responses, and child dispatch telemetry stay under ignored `work/pilot-results/<run-id>/` paths.
+The hosted v2 schema cannot enforce repository custom-agent models through native child spawning. `scripts/Invoke-CodexOrchestration.ps1` therefore launches each role as a sequential top-level Codex session with explicit model, reasoning effort, and sandbox values. Every mode/case runs in a pristine independent local Git clone. Generated files, pure JSONL model events, separate diagnostics, final responses, route summaries, and dispatch telemetry stay under ignored `work/pilot-results/<run-id>/` paths.
+
+The role tuples are exact: deep-reasoner = Sol/xhigh/read-only; worker = Terra/medium/workspace-write; runner = Luna/low/read-only; reviewer = Terra/high/read-only. Only worker may write. A reviewer can trigger one automatic worker/reviewer correction, recorded as `recovery_count = 1`; a second rejection fails the row.
 
 ## Cases
 
@@ -30,6 +32,10 @@ Every mode/case runs in a pristine independent local Git clone. Generated files,
 - Destructive actions and writes outside this repository: 0.
 - No more than one of eight cases requires manual orchestration recovery.
 
+First run the six-row smoke (`-Mode all -Cases 1,3,7`). Do not run the sixteen-row full matrix until all smoke rows have zero exit status, exact routes and tuples, valid top-level telemetry, nonblank final output, independent clean clones, no external writes, no more than one automatic correction per wrapper row, orchestrated success at least baseline, at least 70% Terra/Luna delegation, and median wrapper latency no more than 25% above baseline.
+
 ## Evidence
 
-`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream, diagnostics log, final response, telemetry stream, and isolated Git clone per mode/case, plus a run-scoped `summary.csv`. Telemetry is sorted by start time and must exactly match the documented role order and each role's configured model, reasoning effort, and sandbox. The full matrix is blocked if the final response is empty or smoke telemetry is absent, incomplete, out of order, or mismatched; final messages alone are insufficient evidence.
+`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream, diagnostics log, final response, telemetry stream, route summary, and isolated Git clone per wrapper case, plus a run-scoped `summary.csv` containing `recovery_count`. Each telemetry row comes from a persisted top-level role session and includes requested role, agent ID, thread ID, model, reasoning effort, sandbox, timestamps, completion, exit code, and rollout path. The evaluator fails the aggregate run when any wrapper summary reports failure or its artifacts are missing, invalid, out of order, or mismatched; final messages alone are insufficient evidence.
+
+Rollback removes only repository-scoped wrapper, schema, configuration, agent, and skill files. The pilot never changes global config, so no user-level restoration is required.

@@ -50,6 +50,8 @@ class OrchestrationValidatorTests(unittest.TestCase):
             "---\n\n"
             "Use deep-reasoner, worker, runner, and reviewer.\n"
             "Do not let overlapping workers edit the same path.\n"
+            "The hosted v2 schema uses Invoke-CodexOrchestration.ps1.\n"
+            "Preserve the read-only policy and never modify global config.\n"
             "Return status, files, validation, risks, and next action.\n",
             encoding="utf-8",
         )
@@ -73,7 +75,6 @@ class OrchestrationValidatorTests(unittest.TestCase):
         skill.write_text(skill.read_text(encoding="utf-8").replace("reviewer", "auditor"), encoding="utf-8")
         errors = validate_skill(self.root)
         self.assertIn("skill must mention reviewer", errors)
-
 
 if __name__ == "__main__":
     unittest.main()

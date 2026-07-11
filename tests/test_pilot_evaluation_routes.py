@@ -38,9 +38,6 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
         self.assertEqual(self.git("status", "--short", cwd=workspace).stdout, " M README.md\n")
         self.assertEqual(self.git("status", "--short").stdout, source_before)
 
-    def test_rejects_reversed_route_order(self) -> None:
-        self.assert_telemetry_failure("route-order", {"PILOT_STUB_REVERSE_ROLES": "1"})
-
     def test_rejects_wrong_model(self) -> None:
         self.assert_telemetry_failure("route-model", {"PILOT_STUB_MODEL_OVERRIDE": "wrong-model"})
 
@@ -49,20 +46,6 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
 
     def test_rejects_wrong_sandbox(self) -> None:
         self.assert_telemetry_failure("route-sandbox", {"PILOT_STUB_SANDBOX_OVERRIDE": "wrong-sandbox"})
-
-    def test_derives_requested_role_from_cli_agent_path(self) -> None:
-        result = self.run_runner(
-            "-Mode",
-            "orchestrated",
-            "-Cases",
-            "1",
-            "-RunId",
-            "role-path",
-            environment={"PILOT_STUB_ROLE_IN_PATH": "1"},
-        )
-
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.read_rows("role-path")[0]["telemetry_validation_ok"], "True")
 
     def test_empty_final_response_makes_runner_fail(self) -> None:
         result = self.run_runner(

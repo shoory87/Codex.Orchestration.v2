@@ -32,7 +32,7 @@ class WrapperTestCase(PilotEvaluationTestCase):
         super().setUp()
         if REVIEWER_SCHEMA.is_file():
             schema_dir = self.root / "schemas"
-            schema_dir.mkdir()
+            schema_dir.mkdir(exist_ok=True)
             shutil.copy2(REVIEWER_SCHEMA, schema_dir / REVIEWER_SCHEMA.name)
 
     def run_role_session(

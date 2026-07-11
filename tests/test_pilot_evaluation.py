@@ -93,31 +93,81 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
             {"baseline", "orchestrated"},
         )
 
-    def test_records_complete_child_dispatch_telemetry(self) -> None:
-        result = self.run_runner("-Mode", "orchestrated", "-Cases", "3", "-RunId", "telemetry")
+    def test_routes_representative_cases_through_wrapper_with_aggregate_evidence(self) -> None:
+        expected_routes = {
+            "01-query": ["runner"],
+            "03-small-implementation": ["worker", "reviewer"],
+            "07-root-cause": ["deep-reasoner", "worker", "reviewer"],
+        }
+
+        result = self.run_runner("-Mode", "all", "-Cases", "1,3,7", "-RunId", "routes")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        row = self.read_rows("telemetry")[0]
-        dispatches = [
-            json.loads(line)
-            for line in Path(row["telemetry"]).read_text(encoding="utf-8-sig").splitlines()
-            if line.strip()
-        ]
-        self.assertEqual([entry["requested_role"] for entry in dispatches], ["worker", "reviewer"])
+        rows = self.read_rows("routes")
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(len({row["workspace"] for row in rows}), 6)
+        for row in rows:
+            self.assertTrue(Path(row["final"]).read_text(encoding="utf-8-sig").strip())
+            if row["mode"] == "baseline":
+                invocation = json.loads(
+                    Path(row["final"]).with_name("captured-invocation.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    invocation,
+                    {
+                        "model": "gpt-5.6-sol",
+                        "reasoning_effort": "high",
+                        "sandbox": "workspace-write",
+                        "role_session": False,
+                    },
+                )
+                continue
+            summary_path = Path(row["final"]).with_name("route-summary.json")
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(summary["base_route"], expected_routes[row["case"]])
+            self.assertEqual(row["recovery_count"], "0")
+            dispatches = [
+                json.loads(line)
+                for line in Path(row["telemetry"]).read_text(encoding="utf-8-sig").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(
+                [entry["requested_role"] for entry in dispatches],
+                expected_routes[row["case"]],
+            )
 
-    def test_missing_child_telemetry_makes_orchestrated_run_fail(self) -> None:
+    def test_wrapper_failure_makes_aggregate_run_fail_after_writing_summary(self) -> None:
         result = self.run_runner(
             "-Mode",
             "orchestrated",
-            "-Cases",
-            "1",
+            "-Cases", "1,3",
             "-RunId",
-            "missing-telemetry",
-            environment={"PILOT_STUB_OMIT_TELEMETRY": "1"},
+            "wrapper-failure",
+            environment={"PILOT_STUB_INVALID_REVIEWER_JSON": "1"},
         )
 
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.read_rows("missing-telemetry")[0]["telemetry_validation_ok"], "False")
+        rows = self.read_rows("wrapper-failure")
+        self.assertEqual(len(rows), 2)
+        row = next(entry for entry in rows if entry["case"] == "03-small-implementation")
+        self.assertEqual(row["exit_code"], "1")
+        self.assertEqual(row["recovery_count"], "0")
+        self.assertEqual(row["final_validation_ok"], "False")
+
+    def test_records_single_wrapper_recovery(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "orchestrated",
+            "-Cases", "3",
+            "-RunId", "recovery",
+            environment={"PILOT_STUB_REVIEWER_VERDICTS": "changes_required,approved"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        row = self.read_rows("recovery")[0]
+        self.assertEqual(row["recovery_count"], "1")
+        dispatches = Path(row["telemetry"]).read_text(encoding="utf-8-sig").splitlines()
+        self.assertEqual(len([line for line in dispatches if line.strip()]), 4)
 
     def test_utf8_boundary_preflight_rejects_inexact_readme(self) -> None:
         self.write_readme(BOUNDARIES[:-1])

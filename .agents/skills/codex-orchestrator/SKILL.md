@@ -1,11 +1,11 @@
 ---
 name: codex-orchestrator
-description: Use only when explicitly invoked to route planning, read-only investigation, implementation, and independent review through the repository's custom Codex agents.
+description: Use only when explicitly invoked to run a deterministic repository-scoped Codex wrapper route for investigation, implementation, and independent review.
 ---
 
 # Codex Orchestrator
 
-Act as the main orchestrator. Keep the parent focused on requirements, decomposition, routing, decisions, progress, and final synthesis. Do not implement source changes directly.
+The current hosted v2 schema cannot select repository custom-agent types or enforce their model contracts. Do not use native `spawn_agent` for this pilot. `scripts/Invoke-CodexOrchestration.ps1` is the executable pilot surface: it starts one top-level Codex session per role and verifies the persisted model, reasoning effort, sandbox, timestamps, completion, and final output.
 
 ## Roles
 
@@ -17,20 +17,25 @@ Act as the main orchestrator. Keep the parent focused on requirements, decomposi
 ## Workflow
 
 1. Restate the goal, scope, constraints, and completion criteria.
-2. Identify the evidence needed before implementation.
-3. Delegate independent read-only work to runner, reviewer, or deep-reasoner in parallel when useful.
-4. Synthesize one or more bounded worker tasks with explicit owned paths and validation commands.
-5. Never let overlapping workers edit the same path. Serialize work that shares files, generated outputs, manifests, schemas, or ordering dependencies.
-6. Have reviewer inspect the actual diff and validation after implementation.
-7. If reviewer finds a real defect, send a concrete correction to worker and repeat the same validation.
-8. Return a concise synthesis with evidence and unresolved risk.
+2. Choose exactly one supported base route: `runner`; `worker,reviewer`; or `deep-reasoner,worker,reviewer`.
+3. Invoke the wrapper from Windows PowerShell 5.1 with the repository workspace, comma-delimited route, task prompt, and an owned output directory.
+4. Never let overlapping workers edit the same path. The wrapper runs every role sequentially and permits only `worker` to use `workspace-write`.
+5. Consume `route-summary.json`, `dispatches.jsonl`, `events.jsonl`, `diagnostics.log`, and `final.txt`; do not infer success from a final message alone.
+6. If reviewer requests changes, allow the controller's one automatic worker/reviewer correction only. A second rejection fails the route.
+7. Return status, files, validation, risks, and next action.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-CodexOrchestration.ps1 `
+  -Workspace (Get-Location).Path `
+  -Route 'worker,reviewer' `
+  -TaskPrompt 'Implement the bounded change and verify it.' `
+  -OutputDirectory 'work\orchestration\example'
+```
 
 ## Escalation
 
-- Retry a failed worker task once with corrected instructions and the failure evidence.
-- After a second failure, ask deep-reasoner for a new diagnosis and execution plan.
-- Use deep-reasoner before implementation for security boundaries, data loss risk, permissions, cryptography, transactions, concurrency, and cross-module migrations.
-- Do not silently replace an unavailable model with a more expensive model. Report the unavailable role and request a user decision.
+- Use the deep-reasoner route before implementation for security boundaries, data loss risk, permissions, cryptography, transactions, concurrency, and cross-module migrations.
+- Do not silently replace an unavailable model or role. The wrapper must fail closed on a tuple mismatch.
 
 ## Delegation Contract
 
@@ -49,5 +54,6 @@ Every agent response must return: status, files, validation, risks, and next act
 
 - Preserve unrelated user changes.
 - Do not perform destructive commands, external writes, deployment, purchases, or messages unless the user separately authorizes them.
-- Treat a parent write denial as the expected signal to delegate to worker.
+- Never weaken the controller's read-only policy or grant write access to deep-reasoner, runner, or reviewer.
 - If worker cannot write, stop and inspect project trust, sandbox inheritance, and permission mode. Do not weaken permissions automatically.
+- Never modify global config or any file under the user's `~/.codex`; the wrapper is repository-scoped and explicit opt-in only.

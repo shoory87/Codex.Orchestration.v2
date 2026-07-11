@@ -14,7 +14,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "Invoke-PilotEvaluation.ps1"
 RUNNER_HELPER = ROOT / "scripts" / "PilotEvaluation.Common.ps1"
-RUNNER_TELEMETRY = ROOT / "scripts" / "PilotEvaluation.Telemetry.ps1"
+WRAPPER_FILES = (
+    ROOT / "scripts" / "CodexOrchestration.Common.ps1",
+    ROOT / "scripts" / "CodexOrchestration.Session.ps1",
+    ROOT / "scripts" / "CodexOrchestration.Route.ps1",
+    ROOT / "scripts" / "Invoke-CodexOrchestration.ps1",
+)
+REVIEWER_SCHEMA = ROOT / "schemas" / "reviewer-output.schema.json"
 STUB = ROOT / "tests" / "fixtures" / "codex_stub.py"
 BOUNDARIES = (
     "저장소 범위 설정만 사용합니다.",
@@ -52,7 +58,10 @@ class PilotEvaluationTestCase(unittest.TestCase):
         (self.root / ".agents" / "skills" / "codex-orchestrator").mkdir(parents=True)
         shutil.copy2(RUNNER, self.root / "scripts" / RUNNER.name)
         shutil.copy2(RUNNER_HELPER, self.root / "scripts" / RUNNER_HELPER.name)
-        shutil.copy2(RUNNER_TELEMETRY, self.root / "scripts" / RUNNER_TELEMETRY.name)
+        for wrapper_file in WRAPPER_FILES:
+            shutil.copy2(wrapper_file, self.root / "scripts" / wrapper_file.name)
+        (self.root / "schemas").mkdir()
+        shutil.copy2(REVIEWER_SCHEMA, self.root / "schemas" / REVIEWER_SCHEMA.name)
         (self.root / "scripts" / "validate_orchestration.py").write_text(
             "raise SystemExit(0)\n",
             encoding="utf-8",
@@ -63,6 +72,10 @@ class PilotEvaluationTestCase(unittest.TestCase):
         )
         (self.root / "tests" / "pilot-prompts" / "03-small-implementation.txt").write_text(
             'Create work/case-03/greeting.py returning "Hello, <name>!".\n',
+            encoding="utf-8",
+        )
+        (self.root / "tests" / "pilot-prompts" / "07-root-cause.txt").write_text(
+            "Find and fix the cache returning stale data.\n",
             encoding="utf-8",
         )
         fixture = self.root / "tests" / "pilot-fixtures" / "01-boundaries.json"
