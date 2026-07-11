@@ -131,11 +131,11 @@ def write_case_workspace(prompt: str, workspace: Path) -> None:
         _write(
             case / "cache.py",
             "class Cache:\n"
-            "    def __init__(self):\n        self._values = {}\n        self._cache = {}\n"
+            "    def __init__(self):\n        self._records = {}\n        self._cache = {}\n"
             "    def update(self, key, value):\n"
-            "        self._values[key] = value\n" + invalidation +
+            "        self._records[key] = value\n" + invalidation +
             "    def get(self, key):\n"
-            "        if key not in self._cache:\n            self._cache[key] = self._values[key]\n"
+            "        if key not in self._cache:\n            self._cache[key] = self._records[key]\n"
             "        return self._cache[key]\n",
         )
         cache_test = (

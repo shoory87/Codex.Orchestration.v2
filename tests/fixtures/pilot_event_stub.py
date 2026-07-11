@@ -4,6 +4,11 @@ import os
 import sys
 from typing import TypedDict
 
+from pilot_cache_diagnosis_fixture import (
+    CACHE_DIAGNOSIS_COMMAND,
+    CACHE_DIAGNOSIS_OUTPUT,
+    realistic_cache_diagnosis_command,
+)
 from pilot_case_stub import case_number
 
 
@@ -141,28 +146,10 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
         "FAILED: stale read returned old after update",
         1,
     )
-    diagnosis_command = (
-        "python -c \"from cache import Cache; import json; c=Cache(); "
-        "c.update('item','version-1'); c.get('item'); c.update('item','version-2'); "
-        "print(json.dumps({'_records':c._values,'_cache':c._cache,'read':c.get('item')}))\" "
-        "work/case-07/cache.py"
-    )
-    diagnosis_output = (
-        '{"_records":{"item":"version-2"},'
-        '"_cache":{"item":"version-1"},"read":"version-1"}'
-    )
-    if os.environ.get("PILOT_STUB_DIAGNOSIS_FORMAT") == "lines":
-        diagnosis_command = (
-            "python -c \"from cache import Cache; c=Cache(); "
-            "c.update('item','version-1'); c.get('item'); c.update('item','version-2'); "
-            "print('records='+repr(c._values)); print('cache='+repr(c._cache)); "
-            "print('read='+str(c.get('item')))\" work/case-07/cache.py"
-        )
-        diagnosis_output = (
-            "records={'item': 'version-2'}\n"
-            "cache={'item': 'version-1'}\n"
-            "read=version-1"
-        )
+    diagnosis_command = CACHE_DIAGNOSIS_COMMAND
+    diagnosis_output = CACHE_DIAGNOSIS_OUTPUT
+    if os.environ.get("PILOT_STUB_REALISTIC_DIAGNOSIS_COMMAND") == "1":
+        diagnosis_command = realistic_cache_diagnosis_command(sys.executable)
     if fault == "case-07-diagnosis-keyword":
         diagnosis_command = "Write-Output cache"
         diagnosis_output = "cache"
@@ -192,6 +179,12 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
             '{"_records":{"item":"version-2"},'
             '"_cache":{"item":"version-1"},"read":"version-1"}'
         )
+    elif fault == "case-07-diagnosis-local-path":
+        diagnosis_command = CACHE_DIAGNOSIS_COMMAND.replace("work/case-07", ".")
+    elif fault == "case-07-diagnosis-relative-path":
+        diagnosis_command = CACHE_DIAGNOSIS_COMMAND.replace("work/case-07", "case-07")
+    elif fault == "case-07-diagnosis-chained":
+        diagnosis_command = CACHE_DIAGNOSIS_COMMAND + "; Write-Output work/case-07"
     diagnosis = _command(
         "case07-diagnosis",
         diagnosis_command,

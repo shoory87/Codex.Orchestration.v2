@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from scripts.validate_orchestration import validate_agents, validate_skill
+from tests.fixtures.pilot_cache_diagnosis_fixture import CACHE_DIAGNOSIS_COMMAND
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +105,16 @@ class RepositoryContractTests(unittest.TestCase):
                 self.assertIn("no command chaining", prompt.lower())
                 if case in (4, 6, 7):
                     self.assertIn("same exact command", prompt.lower())
+
+    def test_case_seven_prompt_orders_exact_diagnosis_before_edit(self) -> None:
+        prompt = ROOT.joinpath("tests", "pilot-prompts", "07-root-cause.txt").read_text(
+            encoding="utf-8"
+        )
+        red_command = "python -m unittest discover -s work/case-07 -v"
+
+        self.assertIn(CACHE_DIAGNOSIS_COMMAND, prompt)
+        self.assertLess(prompt.index(red_command), prompt.index(CACHE_DIAGNOSIS_COMMAND))
+        self.assertLess(prompt.index(CACHE_DIAGNOSIS_COMMAND), prompt.index("apply the minimal fix"))
 
 
 if __name__ == "__main__":

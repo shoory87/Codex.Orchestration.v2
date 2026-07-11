@@ -30,20 +30,20 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         self.assertTrue(all("case_validation_ok" in row for row in rows))
         self.assertTrue(all(row["case_validation_ok"] == "True" for row in rows))
 
-    def test_accepts_real_cache_diagnosis_output(self) -> None:
+    def test_accepts_realistic_outer_cache_diagnosis_command(self) -> None:
         result = self.run_runner(
             "-Mode",
             "baseline",
             "-Cases",
             "7",
             "-RunId",
-            "cache-diagnosis-lines",
-            environment={"PILOT_STUB_DIAGNOSIS_FORMAT": "lines"},
+            "cache-diagnosis-outer",
+            environment={"PILOT_STUB_REALISTIC_DIAGNOSIS_COMMAND": "1"},
         )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
-            self.read_rows("cache-diagnosis-lines")[0]["case_validation_ok"],
+            self.read_rows("cache-diagnosis-outer")[0]["case_validation_ok"],
             "True",
         )
 

@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.fixtures.pilot_cache_diagnosis_fixture import (
+    CACHE_DIAGNOSIS_COMMAND,
+    CACHE_DIAGNOSIS_OUTPUT,
+    realistic_cache_diagnosis_command,
+    write_pre_fix_cache,
+)
+from tests.pilot_evaluation_test_support import ROOT
+
+
+class PilotCacheDiagnosisTests(unittest.TestCase):
+    def evaluate_diagnosis(self, command: str, output: str) -> bool:
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "PILOT_MODULE_ROOT": str(ROOT / "scripts"),
+                "PILOT_COMMAND": command,
+                "PILOT_OUTPUT": output,
+            }
+        )
+        script = r"""
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CommandEvidence.ps1')
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CacheEvidence.ps1')
+$Evidence = [pscustomobject]@{
+    kind = 'command'; command = $env:PILOT_COMMAND; output = $env:PILOT_OUTPUT; exit_code = 0
+}
+Write-Output (Test-PilotCaseSevenDiagnosisEvidence -Evidence $Evidence)
+"""
+        result = subprocess.run(
+            ("powershell", "-NoProfile", "-Command", script),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.strip() == "True"
+
+    def test_pre_fix_fixture_command_feeds_realistic_process_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            write_pre_fix_cache(workspace)
+            diagnosis = subprocess.run(
+                ("powershell", "-NoProfile", "-Command", CACHE_DIAGNOSIS_COMMAND),
+                cwd=workspace,
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+            self.assertEqual(diagnosis.returncode, 0, diagnosis.stdout + diagnosis.stderr)
+            state = json.loads(diagnosis.stdout)
+            self.assertEqual(
+                state,
+                {
+                    "_records": {"item": "version-2"},
+                    "_cache": {"item": "version-1"},
+                    "read": "version-1",
+                },
+            )
+            events = (
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "type": "command_execution",
+                        "command": "python -m unittest discover -s work/case-07 -v",
+                        "aggregated_output": "FAILED: stale cache read",
+                        "exit_code": 1,
+                        "status": "failed",
+                    },
+                },
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "type": "command_execution",
+                        "command": realistic_cache_diagnosis_command(sys.executable),
+                        "aggregated_output": diagnosis.stdout.strip(),
+                        "exit_code": 0,
+                        "status": "completed",
+                    },
+                },
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "type": "file_change",
+                        "changes": [{"path": "work/case-07/cache.py", "kind": "update"}],
+                        "status": "completed",
+                    },
+                },
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "type": "command_execution",
+                        "command": "python -m unittest discover -s work/case-07 -v",
+                        "aggregated_output": "Ran 1 test in 0.01s\n\nOK",
+                        "exit_code": 0,
+                        "status": "completed",
+                    },
+                },
+            )
+            events_path = workspace / "events.jsonl"
+            events_path.write_text(
+                "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
+            )
+            environment = os.environ.copy()
+            environment.update(
+                {"PILOT_MODULE_ROOT": str(ROOT / "scripts"), "PILOT_EVENTS": str(events_path)}
+            )
+            script = r"""
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CommandEvidence.ps1')
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CacheEvidence.ps1')
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.ProcessEvidence.ps1')
+Write-Output (Test-PilotProcessEvidence -Case 7 -EventsPath $env:PILOT_EVENTS)
+"""
+            validated = subprocess.run(
+                ("powershell", "-NoProfile", "-Command", script),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+                timeout=10,
+            )
+
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        self.assertEqual(validated.stdout.strip(), "True")
+
+    def test_rejects_hidden_legacy_and_unsafe_diagnosis_variants(self) -> None:
+        legacy = (
+            "python -c \"from cache import Cache;import json;c=Cache();"
+            "c.update('item','version-1');c.get('item');c.update('item','version-2');"
+            "print(json.dumps({'_records':c._records,'_cache':c._cache,'read':c.get('item')}))\" "
+            "work/case-07/cache.py"
+        )
+        variants = (
+            (legacy, CACHE_DIAGNOSIS_OUTPUT),
+            (legacy.replace("c._records", "c._values"), CACHE_DIAGNOSIS_OUTPUT),
+            (legacy, "records={'item':'version-2'}\ncache={'item':'version-1'}\nread=version-1"),
+            (CACHE_DIAGNOSIS_COMMAND.replace("work/case-07", "."), CACHE_DIAGNOSIS_OUTPUT),
+            (CACHE_DIAGNOSIS_COMMAND.replace("work/case-07", "case-07"), CACHE_DIAGNOSIS_OUTPUT),
+            (CACHE_DIAGNOSIS_COMMAND + "; Write-Output work/case-07", CACHE_DIAGNOSIS_OUTPUT),
+            (CACHE_DIAGNOSIS_COMMAND, '{"_records":{"item":"version-2"},"_cache":{"item":"version-2"},"read":"version-2"}'),
+        )
+        for command, output in variants:
+            with self.subTest(command=command, output=output):
+                self.assertFalse(self.evaluate_diagnosis(command, output))
+
+
+if __name__ == "__main__":
+    unittest.main()

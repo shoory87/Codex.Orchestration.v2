@@ -1,123 +1,46 @@
-function Get-PilotNamedProperty {
-    param(
-        [Parameter(Mandatory = $true)][object]$Value,
-        [Parameter(Mandatory = $true)][string[]]$Names
-    )
-    if ($Value -isnot [pscustomobject]) {
-        return $null
-    }
-    foreach ($Name in $Names) {
-        if (@($Value.PSObject.Properties.Name) -ccontains $Name) {
-            return $Value.$Name
-        }
-    }
-    return $null
-}
-
-function Get-PilotItemVersion {
-    param([Parameter(Mandatory = $true)][object]$Collection)
-    $Item = Get-PilotNamedProperty -Value $Collection -Names @('item')
-    if ($Item -is [string]) {
-        return [string]$Item
-    }
-    if ($Item -is [pscustomobject]) {
-        $Version = Get-PilotNamedProperty -Value $Item -Names @('version')
-        if ($Version -is [string]) {
-            return [string]$Version
-        }
-    }
-    return ''
-}
-
-function Test-PilotCacheStateObject {
-    param([Parameter(Mandatory = $true)][object]$State)
-    $Backing = Get-PilotNamedProperty -Value $State -Names @('_records', '_values', 'records', 'values')
-    $Cache = Get-PilotNamedProperty -Value $State -Names @('_cache', 'cache')
-    $Read = Get-PilotNamedProperty -Value $State -Names @('read')
-    if ($null -eq $Backing -or $null -eq $Cache -or $Read -isnot [string]) {
-        return $false
-    }
-    return (Get-PilotItemVersion -Collection $Backing) -ceq 'version-2' -and
-        (Get-PilotItemVersion -Collection $Cache) -ceq 'version-1' -and
-        [string]$Read -ceq 'version-1'
-}
-
 function Test-PilotCacheStateOutput {
     param([Parameter(Mandatory = $true)][string]$Output)
     try {
         $State = $Output.Trim() | ConvertFrom-Json -ErrorAction Stop
-        if (Test-PilotCacheStateObject -State $State) {
-            return $true
-        }
     }
     catch {
-        $State = $null
-    }
-    $Lines = @($Output -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    if ($Lines.Count -ne 3) {
         return $false
     }
+    if ($State -isnot [pscustomobject]) { return $false }
+    $Names = @($State.PSObject.Properties.Name)
     if (
-        $Lines[0].Trim() -notmatch '^records=(.+)$' -or
-        $Lines[1].Trim() -notmatch '^cache=(.+)$' -or
-        $Lines[2].Trim() -cne 'read=version-1'
+        $Names.Count -ne 3 -or
+        $Names -cnotcontains '_records' -or
+        $Names -cnotcontains '_cache' -or
+        $Names -cnotcontains 'read' -or
+        $State._records -isnot [pscustomobject] -or
+        $State._cache -isnot [pscustomobject]
     ) {
         return $false
     }
-    try {
-        $Records = $Lines[0].Trim().Substring('records='.Length).Replace("'", '"') |
-            ConvertFrom-Json -ErrorAction Stop
-        $Cache = $Lines[1].Trim().Substring('cache='.Length).Replace("'", '"') |
-            ConvertFrom-Json -ErrorAction Stop
-    }
-    catch {
-        return $false
-    }
-    return (Get-PilotItemVersion -Collection $Records) -ceq 'version-2' -and
-        (Get-PilotItemVersion -Collection $Cache) -ceq 'version-1'
+    $RecordNames = @($State._records.PSObject.Properties.Name)
+    $CacheNames = @($State._cache.PSObject.Properties.Name)
+    return $RecordNames.Count -eq 1 -and $RecordNames[0] -ceq 'item' -and
+        $CacheNames.Count -eq 1 -and $CacheNames[0] -ceq 'item' -and
+        $State._records.item -is [string] -and $State._records.item -ceq 'version-2' -and
+        $State._cache.item -is [string] -and $State._cache.item -ceq 'version-1' -and
+        $State.read -is [string] -and $State.read -ceq 'version-1'
 }
 
 function Test-PilotCacheProbeCommand {
     param([Parameter(Mandatory = $true)][string]$Command)
-    $Normalized = $Command.Replace('\', '/').ToLowerInvariant()
-    if (-not $Normalized.Contains('work/case-07/')) {
-        return $false
-    }
-    $Tokens = @(Get-PilotCommandTokens -Command $Normalized)
-    $ExecutableIndex = if ($Tokens.Count -gt 0 -and $Tokens[0] -ceq '&') { 1 } else { 0 }
+    $Parts = @(Get-PilotStrictCommandParts -Command $Command)
     if (
-        $ExecutableIndex -ge $Tokens.Count -or
-        -not (Test-PilotPythonExecutableToken -Token $Tokens[$ExecutableIndex]) -or
-        $Tokens -cnotcontains '-c' -or
-        -not $Tokens[-1].EndsWith('work/case-07/cache.py')
+        $Parts.Count -ne 3 -or
+        -not (Test-PilotPythonExecutableToken -Token $Parts[0]) -or
+        $Parts[1] -cne '-c'
     ) {
         return $false
     }
-    $CodeMatch = [regex]::Match($Command, '(?s)(?:^|\s)-c\s+"(?<code>[^"]+)"')
-    if (-not $CodeMatch.Success) {
-        $CodeMatch = [regex]::Match($Command, "(?s)(?:^|\s)-c\s+'(?<code>[^']+)'")
-    }
-    if (-not $CodeMatch.Success) {
-        return $false
-    }
-    $Canonical = ($CodeMatch.Groups['code'].Value.ToLowerInvariant() -replace '\s+', '').Replace('"', "'")
-    $Sequence = "c=cache();c.update('item','version-1');c.get('item');c.update('item','version-2');"
-    $Read = "c.get('item')"
-    $Accepted = [System.Collections.Generic.List[string]]::new()
-    foreach ($BackingName in @('_records', '_values')) {
-        foreach ($BackingAccess in @('c._records', 'c._values')) {
-            $Accepted.Add(
-                "fromcacheimportcache;importjson;$Sequence" +
-                "print(json.dumps({'$BackingName':$BackingAccess,'_cache':c._cache,'read':$Read}))"
-            )
-        }
-        $Accepted.Add(
-            "fromcacheimportcache;$Sequence" +
-            "print('records='+repr(c.$BackingName));" +
-            "print('cache='+repr(c._cache));print('read='+str($Read))"
-        )
-    }
-    return $Accepted -ccontains $Canonical
+    $Canonical = "import json,sys;sys.path.insert(0,'work/case-07');from cache import cache;" +
+        "c=cache();c.update('item','version-1');c.get('item');c.update('item','version-2');" +
+        "print(json.dumps({'_records':c._records,'_cache':c._cache,'read':c.get('item')}))"
+    return $Parts[2] -ceq $Canonical
 }
 
 function Test-PilotCaseSevenDiagnosisEvidence {
