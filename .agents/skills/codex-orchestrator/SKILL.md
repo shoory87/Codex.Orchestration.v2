@@ -22,7 +22,7 @@ The current hosted v2 schema cannot select repository custom-agent types or enfo
 4. Never let overlapping workers edit the same path. The wrapper runs every role sequentially and permits only `worker` to use `workspace-write`.
 5. Consume `route-summary.json`, `dispatches.jsonl`, `events.jsonl`, `diagnostics.log`, and `final.txt`; do not infer success from a final message alone.
 6. If reviewer requests changes, allow the controller's one automatic worker/reviewer correction only. A second rejection fails the route.
-7. Return status, files, validation, risks, and next action.
+7. When the original task explicitly requires a response shape or exact format, return only that requested format. When no response format is prescribed, return status, files, validation, risks, and next action.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-CodexOrchestration.ps1 `
@@ -48,7 +48,7 @@ Every delegated task must include:
 - evidence required in the response;
 - conditions that require the agent to stop rather than guess.
 
-Every agent response must return: status, files, validation, risks, and next action.
+Every agent response must follow the original task's response contract. When the original task explicitly requires a response shape or exact format, return only that requested format. When no response format is prescribed, return status, files, validation, risks, and next action.
 
 ## Safety
 

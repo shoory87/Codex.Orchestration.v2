@@ -31,6 +31,24 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertLess(instructions.index(explicit_format_rule), instructions.index(fallback_rule))
         self.assertNotIn("\nReturn:", instructions)
 
+    def test_orchestrator_and_runner_share_explicit_response_format_precedence(self) -> None:
+        runner = tomllib.loads(ROOT.joinpath(".codex", "agents", "runner.toml").read_text(encoding="utf-8"))
+        runner_instructions = runner["developer_instructions"]
+        skill = ROOT.joinpath(".agents", "skills", "codex-orchestrator", "SKILL.md").read_text(encoding="utf-8")
+
+        explicit_format_rule = (
+            "When the original task explicitly requires a response shape or exact format, "
+            "return only that requested format."
+        )
+        skill_fallback_rule = (
+            "When no response format is prescribed, return status, files, validation, risks, and next action."
+        )
+        self.assertIn(explicit_format_rule, runner_instructions)
+        self.assertEqual(skill.count(explicit_format_rule), 2)
+        self.assertEqual(skill.count(skill_fallback_rule), 2)
+        self.assertNotIn("Return status, files, validation, risks, and next action.", skill)
+        self.assertNotIn("Every agent response must return:", skill)
+
     def test_skill_contract(self) -> None:
         self.assertEqual(validate_skill(ROOT), [])
         skill = ROOT.joinpath(".agents", "skills", "codex-orchestrator", "SKILL.md").read_text(encoding="utf-8")
