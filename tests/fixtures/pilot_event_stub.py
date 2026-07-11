@@ -59,6 +59,7 @@ def _change(identifier: str, changes: tuple[tuple[str, str], ...]) -> CompletedE
 
 
 def _case_four_events(fault: str) -> tuple[CompletedEvent, ...]:
+    test_root = "work/case-99" if fault == "case-04-unrelated-tests" else "work/case-04"
     created = _change(
         "case04-create",
         (
@@ -68,14 +69,14 @@ def _case_four_events(fault: str) -> tuple[CompletedEvent, ...]:
     )
     red = _command(
         "case04-red",
-        "python -m unittest discover -s work/case-04 -v",
+        f"python -m unittest discover -s {test_root} -v",
         "FAILED: zero division did not raise ValueError",
         1,
     )
     fix = _change("case04-fix", (("work/case-04/calculator.py", "update"),))
     green = _command(
         "case04-green",
-        "python -m unittest discover -s work/case-04 -v",
+        f"python -m unittest discover -s {test_root} -v",
         "Ran 2 tests\nOK",
         0,
     )
@@ -87,6 +88,7 @@ def _case_four_events(fault: str) -> tuple[CompletedEvent, ...]:
 
 
 def _case_six_events(fault: str) -> tuple[CompletedEvent, ...]:
+    test_root = "work/case-99" if fault == "case-06-unrelated-tests" else "work/case-06"
     created = _change(
         "case06-create",
         (
@@ -96,14 +98,14 @@ def _case_six_events(fault: str) -> tuple[CompletedEvent, ...]:
     )
     before = _command(
         "case06-before",
-        "python -m unittest discover -s work/case-06 -v",
+        f"python -m unittest discover -s {test_root} -v",
         "Ran 2 tests\nOK",
         0,
     )
     refactor = _change("case06-refactor", (("work/case-06/orders.py", "update"),))
     after = _command(
         "case06-after",
-        "python -m unittest discover -s work/case-06 -v",
+        f"python -m unittest discover -s {test_root} -v",
         "Ran 2 tests\nOK",
         0,
     )
@@ -115,6 +117,7 @@ def _case_six_events(fault: str) -> tuple[CompletedEvent, ...]:
 
 
 def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
+    test_root = "work/case-99" if fault == "case-07-unrelated-tests" else "work/case-07"
     created = _change(
         "case07-create",
         (
@@ -124,20 +127,24 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
     )
     red = _command(
         "case07-red",
-        "python -m unittest discover -s work/case-07 -v",
+        f"python -m unittest discover -s {test_root} -v",
         "FAILED: stale read returned old after update",
         1,
     )
     diagnosis = _command(
         "case07-diagnosis",
-        "Get-Content work/case-07/cache.py",
-        "Cache diagnosis: update does not invalidate the cached value.",
+        "Write-Output cache"
+        if fault == "case-07-diagnosis-keyword"
+        else "python inspect_state.py work/case-07/cache.py",
+        "cache"
+        if fault == "case-07-diagnosis-keyword"
+        else '{"_records":{"version":2},"_cache":{"version":1}}',
         0,
     )
     fix = _change("case07-fix", (("work/case-07/cache.py", "update"),))
     green = _command(
         "case07-green",
-        "python -m unittest discover -s work/case-07 -v",
+        f"python -m unittest discover -s {test_root} -v",
         "Ran 1 test\nOK",
         0,
     )

@@ -66,26 +66,6 @@ function Get-PilotCompletedEvidence {
     return $Evidence
 }
 
-function Test-PilotFocusedTestCommand {
-    param([Parameter(Mandatory = $true)][pscustomobject]$Evidence)
-    return $Evidence.kind -ceq 'command' -and
-        $Evidence.command -match '(?i)(unittest|pytest)'
-}
-
-function Test-PilotGreenTestEvidence {
-    param([Parameter(Mandatory = $true)][pscustomobject]$Evidence)
-    return (Test-PilotFocusedTestCommand -Evidence $Evidence) -and
-        $Evidence.exit_code -eq 0 -and
-        $Evidence.output -match '(?im)(^|\s)OK(\s|$)|passed'
-}
-
-function Test-PilotRedTestEvidence {
-    param([Parameter(Mandatory = $true)][pscustomobject]$Evidence)
-    return (Test-PilotFocusedTestCommand -Evidence $Evidence) -and
-        $Evidence.exit_code -ne 0 -and
-        -not [string]::IsNullOrWhiteSpace([string]$Evidence.output)
-}
-
 function Test-PilotImplementationEdit {
     param(
         [Parameter(Mandatory = $true)][pscustomobject]$Evidence,
@@ -113,7 +93,7 @@ function Test-PilotCaseFourProcess {
     $Green = -1
     for ($Index = 0; $Index -lt $Evidence.Count; $Index++) {
         $Item = $Evidence[$Index]
-        if ($Red -lt 0 -and (Test-PilotRedTestEvidence -Evidence $Item)) {
+        if ($Red -lt 0 -and (Test-PilotRedTestEvidence -Evidence $Item -Case 4)) {
             $Red = $Index
             continue
         }
@@ -124,7 +104,7 @@ function Test-PilotCaseFourProcess {
             $Edit = $Index
             continue
         }
-        if ($Edit -ge 0 -and $Green -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item)) {
+        if ($Edit -ge 0 -and $Green -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item -Case 4)) {
             $Green = $Index
         }
     }
@@ -138,7 +118,7 @@ function Test-PilotCaseSixProcess {
     $After = -1
     for ($Index = 0; $Index -lt $Evidence.Count; $Index++) {
         $Item = $Evidence[$Index]
-        if ($Before -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item)) {
+        if ($Before -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item -Case 6)) {
             $Before = $Index
             continue
         }
@@ -149,7 +129,7 @@ function Test-PilotCaseSixProcess {
             $Edit = $Index
             continue
         }
-        if ($Edit -ge 0 -and $After -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item)) {
+        if ($Edit -ge 0 -and $After -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item -Case 6)) {
             $After = $Index
         }
     }
@@ -164,15 +144,13 @@ function Test-PilotCaseSevenProcess {
     $Green = -1
     for ($Index = 0; $Index -lt $Evidence.Count; $Index++) {
         $Item = $Evidence[$Index]
-        if ($Red -lt 0 -and (Test-PilotRedTestEvidence -Evidence $Item)) {
+        if ($Red -lt 0 -and (Test-PilotRedTestEvidence -Evidence $Item -Case 7)) {
             $Red = $Index
             continue
         }
         if (
             $Red -ge 0 -and $Diagnosis -lt 0 -and
-            $Item.kind -ceq 'command' -and $Item.exit_code -eq 0 -and
-            -not (Test-PilotFocusedTestCommand -Evidence $Item) -and
-            $Item.output -match '(?i)(cache|stale|invalidat|update)'
+            (Test-PilotCaseSevenDiagnosisEvidence -Evidence $Item)
         ) {
             $Diagnosis = $Index
             continue
@@ -184,7 +162,7 @@ function Test-PilotCaseSevenProcess {
             $Edit = $Index
             continue
         }
-        if ($Edit -ge 0 -and $Green -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item)) {
+        if ($Edit -ge 0 -and $Green -lt 0 -and (Test-PilotGreenTestEvidence -Evidence $Item -Case 7)) {
             $Green = $Index
         }
     }
