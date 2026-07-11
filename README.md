@@ -21,3 +21,31 @@ Codex의 고성능 모델은 계획과 중요한 판단에 집중시키고, 일�
 | `reviewer` | `gpt-5.6-terra` | `high` | `read-only` |
 
 설치와 검증 절차는 이후 작업에서 추가합니다.
+
+## Validate configuration
+
+```powershell
+python -m unittest discover -s tests -v
+python scripts\validate_orchestration.py --scope all
+codex exec --strict-config --ephemeral "Do not use tools. Reply with CONFIG_OK only."
+```
+
+## Run the pilot
+
+Start with three smoke cases:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluation.ps1 -Mode all -Cases 1,3,7
+```
+
+After inspecting their JSONL event streams, run all eight cases:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluation.ps1 -Mode all
+```
+
+Results are written to ignored `work/pilot-results/`. See `docs/pilot-evaluation.md` for routing expectations and the acceptance gate.
+
+## Rollback
+
+Delete the repository-scoped `.codex/agents`, `.codex/config.toml`, and `.agents/skills/codex-orchestrator` additions, then start a new Codex session. This pilot does not modify user-global Codex settings.
