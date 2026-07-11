@@ -47,6 +47,7 @@ def write_child_rollout(parent_id: str, role: str, workspace: Path, position: in
     effort = os.environ.get("PILOT_STUB_EFFORT_OVERRIDE", effort)
     sandbox = os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox)
     timestamp = (datetime.now(UTC) + timedelta(seconds=position)).isoformat().replace("+00:00", "Z")
+    role_in_path = os.environ.get("PILOT_STUB_ROLE_IN_PATH") == "1"
     records = (
         {
             "timestamp": timestamp,
@@ -60,8 +61,8 @@ def write_child_rollout(parent_id: str, role: str, workspace: Path, position: in
                     "subagent": {
                         "thread_spawn": {
                             "parent_thread_id": parent_id,
-                            "agent_role": role,
-                            "agent_path": role,
+                            "agent_role": None if role_in_path else role,
+                            "agent_path": f"/root/{role}" if role_in_path else role,
                         }
                     }
                 },

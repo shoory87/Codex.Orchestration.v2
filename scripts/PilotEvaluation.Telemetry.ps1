@@ -76,7 +76,7 @@ function Export-ChildTelemetry {
         $RequestedRole = [string]$Spawn.agent_role
         $AgentId = [string]$Spawn.agent_path
         if ([string]::IsNullOrWhiteSpace($RequestedRole)) {
-            $RequestedRole = $AgentId
+            $RequestedRole = ($AgentId -replace '\\', '/').Split('/')[-1]
         }
         if ([string]::IsNullOrWhiteSpace($AgentId)) {
             $AgentId = [string]$Meta.payload.agent_nickname
