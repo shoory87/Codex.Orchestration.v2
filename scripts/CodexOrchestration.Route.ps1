@@ -13,7 +13,7 @@ function Get-CodexBaseRoute {
         throw "Codex orchestration route components must not be empty: '$Route'."
     }
     $RouteKey = $Roles -join ','
-    if ($script:CodexValidBaseRoutes -notcontains $RouteKey) {
+    if ($script:CodexValidBaseRoutes -cnotcontains $RouteKey) {
         throw "Unsupported Codex orchestration route '$Route'."
     }
     return $Roles

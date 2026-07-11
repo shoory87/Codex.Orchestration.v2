@@ -66,6 +66,14 @@ class WrapperRouteBoundaryTests(WrapperTestCase):
                 self.assertNotEqual(process.returncode, 0)
                 self.assertIn("route", process.stderr.lower())
 
+    def test_rejects_case_variant_route_roles(self) -> None:
+        for route in (("RUNNER",), ("Worker", "reviewer"), ("worker", "Reviewer")):
+            with self.subTest(route=route):
+                process = self.run_route(route)
+
+                self.assertNotEqual(process.returncode, 0)
+                self.assertIn("route", process.stderr.lower())
+
     def test_rejects_case_variant_reviewer_keys_and_values(self) -> None:
         raw_outputs = (
             '{"Verdict":"approved","summary":"ok","findings":[]}',
