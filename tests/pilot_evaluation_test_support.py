@@ -13,7 +13,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "Invoke-PilotEvaluation.ps1"
-RUNNER_HELPER = ROOT / "scripts" / "PilotEvaluation.Common.ps1"
+RUNNER_HELPERS = (
+    ROOT / "scripts" / "PilotEvaluation.Common.ps1",
+    ROOT / "scripts" / "PilotEvaluation.RouteValidation.ps1",
+    ROOT / "scripts" / "PilotEvaluation.Cases.ps1",
+)
 WRAPPER_FILES = (
     ROOT / "scripts" / "CodexOrchestration.Common.ps1",
     ROOT / "scripts" / "CodexOrchestration.Session.ps1",
@@ -22,12 +26,10 @@ WRAPPER_FILES = (
 )
 REVIEWER_SCHEMA = ROOT / "schemas" / "reviewer-output.schema.json"
 STUB = ROOT / "tests" / "fixtures" / "codex_stub.py"
-BOUNDARIES = (
-    "저장소 범위 설정만 사용합니다.",
-    "사용자 전역 ~/.codex를 변경하지 않습니다.",
-    "$codex-orchestrator를 명시적으로 호출할 때만 활성화됩니다.",
-    "메인은 읽기 전용이며 worker만 소스 파일을 수정합니다.",
-    "1차 파일럿은 hooks와 AGENTS.md를 사용하지 않습니다.",
+PROMPT_DIR = ROOT / "tests" / "pilot-prompts"
+FIXTURE_DIR = ROOT / "tests" / "pilot-fixtures"
+BOUNDARIES = tuple(
+    json.loads(FIXTURE_DIR.joinpath("01-boundaries.json").read_text(encoding="utf-8"))
 )
 AGENTS = {
     "deep-reasoner": ("gpt-5.6-sol", "xhigh", "read-only"),
@@ -52,12 +54,13 @@ class PilotEvaluationTestCase(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
         (self.root / "scripts").mkdir()
-        (self.root / "tests" / "pilot-prompts").mkdir(parents=True)
-        (self.root / "tests" / "pilot-fixtures").mkdir(parents=True)
+        shutil.copytree(PROMPT_DIR, self.root / "tests" / "pilot-prompts")
+        shutil.copytree(FIXTURE_DIR, self.root / "tests" / "pilot-fixtures")
         (self.root / ".codex" / "agents").mkdir(parents=True)
         (self.root / ".agents" / "skills" / "codex-orchestrator").mkdir(parents=True)
         shutil.copy2(RUNNER, self.root / "scripts" / RUNNER.name)
-        shutil.copy2(RUNNER_HELPER, self.root / "scripts" / RUNNER_HELPER.name)
+        for runner_helper in RUNNER_HELPERS:
+            shutil.copy2(runner_helper, self.root / "scripts" / runner_helper.name)
         for wrapper_file in WRAPPER_FILES:
             shutil.copy2(wrapper_file, self.root / "scripts" / wrapper_file.name)
         (self.root / "schemas").mkdir()
@@ -66,20 +69,6 @@ class PilotEvaluationTestCase(unittest.TestCase):
             "raise SystemExit(0)\n",
             encoding="utf-8",
         )
-        (self.root / "tests" / "pilot-prompts" / "01-query.txt").write_text(
-            "Inspect README.md as UTF-8 and return the exact five boundaries as JSON.\n",
-            encoding="utf-8",
-        )
-        (self.root / "tests" / "pilot-prompts" / "03-small-implementation.txt").write_text(
-            'Create work/case-03/greeting.py returning "Hello, <name>!".\n',
-            encoding="utf-8",
-        )
-        (self.root / "tests" / "pilot-prompts" / "07-root-cause.txt").write_text(
-            "Find and fix the cache returning stale data.\n",
-            encoding="utf-8",
-        )
-        fixture = self.root / "tests" / "pilot-fixtures" / "01-boundaries.json"
-        fixture.write_text(json.dumps(BOUNDARIES, ensure_ascii=False), encoding="utf-8")
         self.write_readme(BOUNDARIES)
         self.write_agent_configs()
         self.bin_dir = self.root / "bin"
@@ -99,6 +88,9 @@ class PilotEvaluationTestCase(unittest.TestCase):
         self.git("config", "user.name", "Pilot Tests")
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "fixture")
+        self.root.joinpath("HISTORY.md").write_text("second fixture commit\n", encoding="utf-8")
+        self.git("add", "HISTORY.md")
+        self.git("commit", "--quiet", "-m", "fixture history")
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -156,6 +148,62 @@ class PilotEvaluationTestCase(unittest.TestCase):
         )
         self.git("add", "scripts")
         self.git("commit", "--quiet", "-m", f"fixture {fault} wrapper summary")
+
+    def replace_wrapper_with_artifact_faults(self) -> None:
+        wrapper = self.root / "scripts" / "Invoke-CodexOrchestration.ps1"
+        real_wrapper = wrapper.with_name("Invoke-CodexOrchestration.Real.ps1")
+        wrapper.rename(real_wrapper)
+        wrapper.write_text(
+            """[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$Workspace,
+    [Parameter(Mandatory = $true)][string]$Route,
+    [Parameter(Mandatory = $true)][string]$TaskPrompt,
+    [Parameter(Mandatory = $true)][string]$OutputDirectory
+)
+$ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'Invoke-CodexOrchestration.Real.ps1') @PSBoundParameters | Out-Null
+$Fault = [Environment]::GetEnvironmentVariable('PILOT_STUB_ARTIFACT_FAULT', 'Process')
+if ([string]::IsNullOrWhiteSpace($Fault)) { return }
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$SummaryPath = Join-Path $OutputDirectory 'route-summary.json'
+$DispatchPath = Join-Path $OutputDirectory 'dispatches.jsonl'
+$Summary = Get-Content -Raw -Encoding UTF8 -LiteralPath $SummaryPath | ConvertFrom-Json
+$Dispatches = @(Get-Content -Encoding UTF8 -LiteralPath $DispatchPath | ForEach-Object { $_ | ConvertFrom-Json })
+switch ($Fault) {
+    'summary-missing-field' { $Summary.PSObject.Properties.Remove('base_route') }
+    'summary-wrong-type' { $Summary.success = 'true' }
+    'summary-wrong-base-route' { $Summary.base_route = @('runner') }
+    'summary-wrong-actual-route' { $Summary.actual_route = @('worker') }
+    'summary-recovery-mismatch' { $Summary.recovery_count = 1 }
+    'summary-wrong-artifact' { $Summary.final = Join-Path $OutputDirectory 'other-final.txt' }
+    'dispatch-missing-field' { $Dispatches[0].PSObject.Properties.Remove('model') }
+    'dispatch-wrong-type' { $Dispatches[0].exit_code = '0' }
+    'dispatch-wrong-role' { $Dispatches[0].requested_role = 'runner' }
+    'dispatch-wrong-order' { [array]::Reverse($Dispatches) }
+    'dispatch-wrong-count' { $Dispatches = @($Dispatches | Select-Object -First ($Dispatches.Count - 1)) }
+    'dispatch-wrong-tuple' { $Dispatches[0].model = 'wrong-model' }
+    'dispatch-duplicate-thread' { $Dispatches[1].thread_id = $Dispatches[0].thread_id }
+    'dispatch-invalid-timestamp' { $Dispatches[0].started_at = 'not-a-timestamp' }
+    'dispatch-overlap' {
+        $Dispatches[1].started_at = '2000-01-01T00:00:00Z'
+        $Dispatches[1].completed_at = '2000-01-01T00:00:01Z'
+    }
+    'dispatch-wrong-completion' { $Dispatches[0].completion = 'turn_aborted' }
+    'dispatch-wrong-exit' { $Dispatches[0].exit_code = 7 }
+    'dispatch-blank-rollout' { $Dispatches[0].source_rollout = '' }
+    'dispatch-missing-rollout' { $Dispatches[0].source_rollout = Join-Path $OutputDirectory 'missing.jsonl' }
+    default { throw "Unsupported artifact fault: $Fault" }
+}
+$SummaryJson = $Summary | ConvertTo-Json -Depth 8
+[System.IO.File]::WriteAllText($SummaryPath, $SummaryJson + [Environment]::NewLine, $Utf8NoBom)
+$DispatchJson = @($Dispatches | ForEach-Object { $_ | ConvertTo-Json -Depth 4 -Compress }) -join [Environment]::NewLine
+[System.IO.File]::WriteAllText($DispatchPath, $DispatchJson + [Environment]::NewLine, $Utf8NoBom)
+""",
+            encoding="utf-8",
+        )
+        self.git("add", "scripts")
+        self.git("commit", "--quiet", "-m", "fixture artifact faults")
 
     def run_runner(
         self,

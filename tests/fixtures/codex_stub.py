@@ -23,6 +23,12 @@ from codex_stub_support import (
     write_role_capture,
     write_top_level_rollout,
 )
+from pilot_case_stub import (
+    case_final_response,
+    case_number,
+    requested_case_roles,
+    write_case_workspace,
+)
 
 
 MODEL_BY_ROLE = {
@@ -36,11 +42,7 @@ MODEL_BY_ROLE = {
 def requested_roles(prompt: str) -> tuple[str, ...]:
     if "Use $codex-orchestrator" not in prompt:
         return ()
-    if "greeting.py" in prompt:
-        return ("worker", "reviewer")
-    if "cache returning stale data" in prompt:
-        return ("deep-reasoner", "worker", "reviewer")
-    return ("runner",)
+    return requested_case_roles(prompt)
 
 
 def write_child_rollout(parent_id: str, role: str, workspace: Path, position: int) -> None:
@@ -140,9 +142,13 @@ def main() -> int:
         elif is_role_session and "--output-schema" in arguments:
             final_response = reviewer_response() + "\n"
         elif is_role_session:
-            final_response = role_response(role) + "\n"
+            final_response = (
+                case_final_response(prompt, workspace)
+                if case_number(prompt)
+                else role_response(role)
+            ) + "\n"
         else:
-            final_response = "STUB_OK\n"
+            final_response = case_final_response(prompt, workspace) + "\n"
         final_path.write_text(final_response, encoding="utf-8")
     (final_path.parent / "captured-prompt.txt").write_text(prompt, encoding="utf-8")
 
@@ -171,17 +177,8 @@ def main() -> int:
             option_value(arguments, "--sandbox"),
         )
 
-    marker_dir = workspace / "work" / "case-03"
-    writes_case_marker = "greeting.py" in prompt and (not is_role_session or role == "worker")
-    if writes_case_marker:
-        if marker_dir.exists() and not is_role_session:
-            print("workspace was not pristine", file=sys.stderr)
-            return 3
-        marker_dir.mkdir(parents=True, exist_ok=True)
-        (marker_dir / "mode.txt").write_text(
-            "orchestrated" if is_role_session else "baseline",
-            encoding="utf-8",
-        )
+    if not is_role_session or role == "worker":
+        write_case_workspace(prompt, workspace)
 
     if os.environ.get("PILOT_STUB_TRACKED_CHANGE") == "1":
         with workspace.joinpath("README.md").open("a", encoding="utf-8") as handle:

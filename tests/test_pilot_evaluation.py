@@ -7,6 +7,29 @@ from tests.pilot_evaluation_test_support import BOUNDARIES, PilotEvaluationTestC
 
 
 class PilotEvaluationTests(PilotEvaluationTestCase):
+    def test_all_cases_persist_successful_semantic_validation(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "1,2,3,4,5,6,7,8",
+            "-RunId",
+            "all-case-semantics",
+        )
+
+        rows = self.read_rows("all-case-semantics")
+        diagnostics = [
+            Path(row["diagnostics"]).read_text(encoding="utf-8-sig") for row in rows
+        ]
+        self.assertEqual(
+            result.returncode,
+            0,
+            result.stdout + result.stderr + repr(rows) + repr(diagnostics),
+        )
+        self.assertEqual(len(rows), 8)
+        self.assertTrue(all("case_validation_ok" in row for row in rows))
+        self.assertTrue(all(row["case_validation_ok"] == "True" for row in rows))
+
     def test_accepts_comma_delimited_cases_on_windows_powershell(self) -> None:
         result = self.run_runner("-Mode", "all", "-Cases", "1,3", "-RunId", "binding")
 
@@ -88,10 +111,9 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         rows = self.read_rows("isolation")
         workspaces = [Path(row["workspace"]) for row in rows]
         self.assertEqual(len(set(workspaces)), 2)
-        self.assertEqual(
-            {path.joinpath("work", "case-03", "mode.txt").read_text(encoding="utf-8") for path in workspaces},
-            {"baseline", "orchestrated"},
-        )
+        for workspace in workspaces:
+            self.assertTrue(workspace.joinpath("work", "case-03", "greeting.py").is_file())
+            self.assertTrue(workspace.joinpath("work", "case-03", "test_greeting.py").is_file())
 
     def test_routes_representative_cases_through_wrapper_with_aggregate_evidence(self) -> None:
         expected_routes = {
@@ -108,6 +130,7 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         self.assertEqual(len({row["workspace"] for row in rows}), 6)
         for row in rows:
             self.assertTrue(Path(row["final"]).read_text(encoding="utf-8-sig").strip())
+            self.assertEqual(row["case_validation_ok"], "True")
             if row["mode"] == "baseline":
                 invocation = json.loads(
                     Path(row["final"]).with_name("captured-invocation.json").read_text(encoding="utf-8")

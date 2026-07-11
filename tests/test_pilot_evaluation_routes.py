@@ -33,10 +33,50 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             environment={"PILOT_STUB_TRACKED_CHANGE": "1"},
         )
 
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         workspace = Path(self.read_rows("git-isolation")[0]["workspace"])
         self.assertEqual(self.git("status", "--short", cwd=workspace).stdout, " M README.md\n")
         self.assertEqual(self.git("status", "--short").stdout, source_before)
+
+    def test_rejects_tampered_route_summary_and_dispatch_telemetry(self) -> None:
+        self.replace_wrapper_with_artifact_faults()
+        faults = (
+            "summary-missing-field",
+            "summary-wrong-type",
+            "summary-wrong-base-route",
+            "summary-wrong-actual-route",
+            "summary-recovery-mismatch",
+            "summary-wrong-artifact",
+            "dispatch-missing-field",
+            "dispatch-wrong-type",
+            "dispatch-wrong-role",
+            "dispatch-wrong-order",
+            "dispatch-wrong-count",
+            "dispatch-wrong-tuple",
+            "dispatch-duplicate-thread",
+            "dispatch-invalid-timestamp",
+            "dispatch-overlap",
+            "dispatch-wrong-completion",
+            "dispatch-wrong-exit",
+            "dispatch-blank-rollout",
+            "dispatch-missing-rollout",
+        )
+        for index, fault in enumerate(faults):
+            with self.subTest(fault=fault):
+                run_id = f"artifact-{index:02d}"
+
+                result = self.run_runner(
+                    "-Mode",
+                    "orchestrated",
+                    "-Cases",
+                    "3",
+                    "-RunId",
+                    run_id,
+                    environment={"PILOT_STUB_ARTIFACT_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(self.read_rows(run_id)[0]["telemetry_validation_ok"], "False")
 
     def test_rejects_wrong_model(self) -> None:
         self.assert_telemetry_failure("route-model", {"PILOT_STUB_MODEL_OVERRIDE": "wrong-model"})
@@ -60,3 +100,36 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.read_rows("missing-final")[0]["final_validation_ok"], "False")
+
+    def test_valid_artifacts_fail_when_case_semantics_are_wrong(self) -> None:
+        faults = {
+            1: "case-01-output",
+            2: "case-02-output",
+            3: "case-03-outside-write",
+            4: "case-04-no-red-evidence",
+            5: "case-05-test-count",
+            6: "case-06-duplication",
+            7: "case-07-no-diagnosis",
+            8: "case-08-risk-coverage",
+        }
+        for case, fault in faults.items():
+            with self.subTest(case=case, fault=fault):
+                run_id = f"semantic-{case:02d}"
+                mode = "orchestrated" if case in (1, 3) else "baseline"
+
+                result = self.run_runner(
+                    "-Mode",
+                    mode,
+                    "-Cases",
+                    str(case),
+                    "-RunId",
+                    run_id,
+                    environment={"PILOT_STUB_SEMANTIC_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                row = self.read_rows(run_id)[0]
+                self.assertEqual(row["event_validation_ok"], "True")
+                self.assertEqual(row["final_validation_ok"], "True")
+                self.assertEqual(row["telemetry_validation_ok"], "True")
+                self.assertEqual(row["case_validation_ok"], "False")

@@ -13,6 +13,8 @@ $PromptDir = Join-Path $Root 'tests\pilot-prompts'
 $FixtureDir = Join-Path $Root 'tests\pilot-fixtures'
 $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.RouteValidation.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.Cases.ps1')
 
 function Get-OrchestratedRoute {
     param([int]$Case)
@@ -96,50 +98,21 @@ foreach ($CurrentMode in $Modes) {
             finally {
                 $ErrorActionPreference = $PreviousErrorActionPreference
             }
-            $RouteSummaryValid = $false
-            if (Test-Path -LiteralPath $RouteSummaryPath -PathType Leaf) {
-                try {
-                    $RouteSummary = Get-Content -Raw -Encoding UTF8 -LiteralPath $RouteSummaryPath |
-                        ConvertFrom-Json -ErrorAction Stop
-                    $ActualRoute = @($RouteSummary.base_route)
-                    $RouteValid = $ActualRoute.Count -eq $ExpectedRoute.Count
-                    if ($RouteValid) {
-                        for ($Index = 0; $Index -lt $ExpectedRoute.Count; $Index++) {
-                            if ($ActualRoute[$Index] -ne $ExpectedRoute[$Index]) {
-                                $RouteValid = $false
-                                break
-                            }
-                        }
-                    }
-                    $ArtifactsValid = $true
-                    $ExpectedArtifacts = @{
-                        events = $EventsPath
-                        diagnostics = $DiagnosticsPath
-                        final = $FinalPath
-                        dispatches = $TelemetryPath
-                        route_summary = $RouteSummaryPath
-                    }
-                    foreach ($Artifact in $ExpectedArtifacts.Keys) {
-                        $ActualPath = [string]$RouteSummary.$Artifact
-                        if (
-                            [string]::IsNullOrWhiteSpace($ActualPath) -or
-                            [System.IO.Path]::GetFullPath($ActualPath) -ne [System.IO.Path]::GetFullPath($ExpectedArtifacts[$Artifact])
-                        ) {
-                            $ArtifactsValid = $false
-                        }
-                    }
-                    $RecoveryValid = [int]::TryParse([string]$RouteSummary.recovery_count, [ref]$RecoveryCount) -and
-                        $RecoveryCount -in @(0, 1)
-                    $RouteSummaryValid = $RouteValid -and $ArtifactsValid -and $RecoveryValid
-                    $WrapperSuccess = $WrapperExitCode -eq 0 -and $RouteSummaryValid -and [bool]$RouteSummary.success
-                }
-                catch {
-                    Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Wrapper route summary is invalid.'
-                }
-            }
-            else {
-                Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Wrapper route summary is missing.'
-            }
+            $TelemetryResult = Test-PilotRouteTelemetry `
+                -SummaryPath $RouteSummaryPath `
+                -DispatchPath $TelemetryPath `
+                -ExpectedRoute $ExpectedRoute `
+                -ExpectedArtifacts @{
+                    events = $EventsPath
+                    diagnostics = $DiagnosticsPath
+                    final = $FinalPath
+                    dispatches = $TelemetryPath
+                    route_summary = $RouteSummaryPath
+                } `
+                -DiagnosticsPath $DiagnosticsPath
+            $RecoveryCount = [int]$TelemetryResult.recovery_count
+            $WrapperSuccess = $WrapperExitCode -eq 0 -and
+                $TelemetryResult.valid -and $TelemetryResult.success
             $ExitCode = if ($WrapperExitCode -ne 0) { $WrapperExitCode } elseif ($WrapperSuccess) { 0 } else { 1 }
         }
         $Stopwatch.Stop()
@@ -156,7 +129,14 @@ foreach ($CurrentMode in $Modes) {
         $FinalValid = Test-FinalResponse -FinalPath $FinalPath
         $TelemetryValid = $CurrentMode -eq 'baseline' -or
             ($WrapperSuccess -and (Get-Item -LiteralPath $TelemetryPath).Length -gt 0)
-        $RowFailed = $ExitCode -ne 0 -or -not $EventResult.valid -or -not $FinalValid -or -not $TelemetryValid
+        $CaseValid = Test-PilotCase `
+            -Case $Case `
+            -Workspace $Workspace `
+            -FinalPath $FinalPath `
+            -FixtureDirectory $FixtureDir `
+            -DiagnosticsPath $DiagnosticsPath
+        $RowFailed = $ExitCode -ne 0 -or -not $EventResult.valid -or -not $FinalValid -or
+            -not $TelemetryValid -or -not $CaseValid
         if ($RowFailed) {
             $HasFailures = $true
         }
@@ -169,6 +149,7 @@ foreach ($CurrentMode in $Modes) {
             event_validation_ok = [bool]$EventResult.valid
             final_validation_ok = [bool]$FinalValid
             telemetry_validation_ok = [bool]$TelemetryValid
+            case_validation_ok = [bool]$CaseValid
             recovery_count = $RecoveryCount
             events = $EventsPath
             diagnostics = $DiagnosticsPath
