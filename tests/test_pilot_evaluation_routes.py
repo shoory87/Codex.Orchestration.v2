@@ -125,6 +125,7 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (4, "case-04-events-omitted"),
             (4, "case-04-events-reordered"),
             (4, "case-04-unrelated-tests"),
+            (4, "case-04-path-echo-tests"),
             (5, "case-05-test-count"),
             (6, "case-06-duplication"),
             (6, "case-06-events-omitted"),
@@ -134,6 +135,8 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (7, "case-07-events-reordered"),
             (7, "case-07-unrelated-tests"),
             (7, "case-07-diagnosis-keyword"),
+            (7, "case-07-diagnosis-json-echo"),
+            (7, "case-07-diagnosis-python-no-import"),
             (7, "case-07-trivial-test"),
             (8, "case-08-trivial-test"),
         )

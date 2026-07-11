@@ -60,6 +60,11 @@ def _change(identifier: str, changes: tuple[tuple[str, str], ...]) -> CompletedE
 
 def _case_four_events(fault: str) -> tuple[CompletedEvent, ...]:
     test_root = "work/case-99" if fault == "case-04-unrelated-tests" else "work/case-04"
+    test_command = (
+        "Write-Output work/case-04/test_calculator.py"
+        if fault == "case-04-path-echo-tests"
+        else f"python -m unittest discover -s {test_root} -v"
+    )
     created = _change(
         "case04-create",
         (
@@ -69,14 +74,14 @@ def _case_four_events(fault: str) -> tuple[CompletedEvent, ...]:
     )
     red = _command(
         "case04-red",
-        f"python -m unittest discover -s {test_root} -v",
+        test_command,
         "FAILED: zero division did not raise ValueError",
         1,
     )
     fix = _change("case04-fix", (("work/case-04/calculator.py", "update"),))
     green = _command(
         "case04-green",
-        f"python -m unittest discover -s {test_root} -v",
+        test_command,
         "Ran 2 tests\nOK",
         0,
     )
@@ -131,14 +136,19 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
         "FAILED: stale read returned old after update",
         1,
     )
+    diagnosis_command = "python -c \"from cache import Cache; c=Cache(); print(c._values, c._cache)\" work/case-07/cache.py"
+    diagnosis_output = '{"_records":{"version":2},"_cache":{"version":1}}'
+    if fault == "case-07-diagnosis-keyword":
+        diagnosis_command = "Write-Output cache"
+        diagnosis_output = "cache"
+    elif fault == "case-07-diagnosis-json-echo":
+        diagnosis_command = "Write-Output work/case-07/cache.py"
+    elif fault == "case-07-diagnosis-python-no-import":
+        diagnosis_command = "python -c \"print('fake state')\" work/case-07/cache.py"
     diagnosis = _command(
         "case07-diagnosis",
-        "Write-Output cache"
-        if fault == "case-07-diagnosis-keyword"
-        else "python inspect_state.py work/case-07/cache.py",
-        "cache"
-        if fault == "case-07-diagnosis-keyword"
-        else '{"_records":{"version":2},"_cache":{"version":1}}',
+        diagnosis_command,
+        diagnosis_output,
         0,
     )
     fix = _change("case07-fix", (("work/case-07/cache.py", "update"),))

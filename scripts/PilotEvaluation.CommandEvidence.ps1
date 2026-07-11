@@ -8,6 +8,44 @@ function Get-PilotTestTarget {
     return @('', '')
 }
 
+function Get-PilotCommandTokens {
+    param([Parameter(Mandatory = $true)][string]$Command)
+    return @(
+        $Command.Replace('\', '/').ToLowerInvariant().Replace('"', '').Replace("'", '') -split '\s+' |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+}
+
+function Test-PilotPythonExecutableToken {
+    param([Parameter(Mandatory = $true)][string]$Token)
+    return $Token -match '(?i)(^|/)(python(?:\d+(?:\.\d+)?)?(?:\.exe)?|py(?:\.exe)?)$'
+}
+
+function Get-PilotCommandRunner {
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Tokens)
+    $Index = if ($Tokens.Count -gt 0 -and $Tokens[0] -ceq '&') { 1 } else { 0 }
+    if ($Index -ge $Tokens.Count) {
+        return ''
+    }
+    if ($Tokens[$Index] -match '(?i)(^|/)pytest(?:\.exe)?$') {
+        return 'pytest'
+    }
+    if (-not (Test-PilotPythonExecutableToken -Token $Tokens[$Index])) {
+        return ''
+    }
+    $Index++
+    if ($Index -lt $Tokens.Count -and $Tokens[$Index] -match '^-\d+(?:\.\d+)?$') {
+        $Index++
+    }
+    if ($Index + 1 -ge $Tokens.Count -or $Tokens[$Index] -cne '-m') {
+        return ''
+    }
+    if ($Tokens[$Index + 1] -cin @('unittest', 'pytest')) {
+        return [string]$Tokens[$Index + 1]
+    }
+    return ''
+}
+
 function Test-PilotFocusedTestCommand {
     param(
         [Parameter(Mandatory = $true)][pscustomobject]$Evidence,
@@ -20,17 +58,17 @@ function Test-PilotFocusedTestCommand {
     if ([string]::IsNullOrWhiteSpace($Target[0])) {
         return $false
     }
-    $Command = ([string]$Evidence.command).Replace('\', '/').ToLowerInvariant()
-    $Tokens = @(
-        $Command.Replace('"', '').Replace("'", '') -split '\s+' |
-            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    )
+    $Tokens = @(Get-PilotCommandTokens -Command ([string]$Evidence.command))
+    $Runner = Get-PilotCommandRunner -Tokens $Tokens
+    if ($Runner -cnotin @('unittest', 'pytest')) {
+        return $false
+    }
     foreach ($Token in $Tokens) {
         if ($Token -ceq $Target[1] -or $Token.StartsWith($Target[1] + '::')) {
             return $true
         }
     }
-    if ($Tokens -cnotcontains 'unittest' -or $Tokens -cnotcontains 'discover') {
+    if ($Runner -cne 'unittest' -or $Tokens -cnotcontains 'discover') {
         return $false
     }
     for ($Index = 0; $Index -lt $Tokens.Count; $Index++) {
@@ -75,6 +113,18 @@ function Test-PilotCaseSevenDiagnosisEvidence {
     }
     $Command = ([string]$Evidence.command).Replace('\', '/').ToLowerInvariant()
     if (-not $Command.Contains('work/case-07/')) {
+        return $false
+    }
+    $Tokens = @(Get-PilotCommandTokens -Command $Command)
+    $ExecutableIndex = if ($Tokens.Count -gt 0 -and $Tokens[0] -ceq '&') { 1 } else { 0 }
+    if (
+        $ExecutableIndex -ge $Tokens.Count -or
+        -not (Test-PilotPythonExecutableToken -Token $Tokens[$ExecutableIndex]) -or
+        $Tokens -cnotcontains '-c' -or
+        $Command -notmatch '(?i)\b(import\s+cache|from\s+cache\s+import)\b' -or
+        -not $Command.Contains('_cache') -or
+        (-not $Command.Contains('_records') -and -not $Command.Contains('_values'))
+    ) {
         return $false
     }
     try {
