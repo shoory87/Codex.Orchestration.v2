@@ -22,6 +22,7 @@ class RouteResult(TypedDict):
     base_route: list[str]
     actual_route: list[str]
     recovery_count: int
+    failure: str
     workspace: str
     output_directory: str
     events: str

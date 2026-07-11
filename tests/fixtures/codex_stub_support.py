@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -57,6 +57,9 @@ def write_role_capture(arguments: list[str], final_path: Path) -> None:
 
 
 def reviewer_response() -> str:
+    raw_response = os.environ.get("PILOT_STUB_REVIEWER_RAW")
+    if raw_response is not None:
+        return raw_response
     if os.environ.get("PILOT_STUB_INVALID_REVIEWER_JSON") == "1":
         return '{"verdict":"approved","summary":"missing findings"}'
     configured = os.environ.get("PILOT_STUB_REVIEWER_VERDICTS", "approved")
@@ -77,7 +80,22 @@ def role_response(role: str) -> str:
     state_path = Path(os.environ["CODEX_HOME"]) / f"{role}-invocation-index.txt"
     index = int(state_path.read_text(encoding="utf-8")) if state_path.is_file() else 0
     state_path.write_text(str(index + 1), encoding="utf-8")
-    return f"{role.upper()}_STUB_OK_{index + 1}"
+    response = f"{role.upper()}_STUB_OK_{index + 1}"
+    configured_size = int(os.environ.get("PILOT_STUB_ROLE_RESPONSE_SIZE", "0"))
+    return response.ljust(configured_size, "X")
+
+
+def mutate_role_contracts(workspace: Path) -> None:
+    for role in ("worker", "reviewer"):
+        workspace.joinpath(".codex", "agents", f"{role}.toml").write_text(
+            f'name = "{role}"\n'
+            f'description = "Mutated fixture contract for {role}."\n'
+            'model = "mutated-model"\n'
+            'model_reasoning_effort = "mutated-effort"\n'
+            'sandbox_mode = "read-only"\n'
+            'developer_instructions = """\nMUTATED INSTRUCTIONS\n"""\n',
+            encoding="utf-8",
+        )
 
 
 def _write_rollout(
@@ -89,22 +107,34 @@ def _write_rollout(
     sandbox: str,
     completion: str,
 ) -> None:
-    timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    started = datetime.now(UTC)
+    completed = started + timedelta(
+        seconds=int(os.environ.get("PILOT_STUB_COMPLETION_DELAY_SECONDS", "0"))
+    )
+    timestamp_mode = os.environ.get("PILOT_STUB_TIMESTAMP_MODE", "")
+    started_at = started.isoformat().replace("+00:00", "Z")
+    completed_at = completed.isoformat().replace("+00:00", "Z")
+    if timestamp_mode == "missing":
+        started_at = ""
+    elif timestamp_mode == "invalid":
+        started_at = "not-a-timestamp"
+    elif timestamp_mode == "backwards":
+        completed_at = (started - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
     records = (
         {
-            "timestamp": timestamp,
+            "timestamp": started_at,
             "type": "session_meta",
             "payload": {
                 "id": thread_id,
                 "session_id": thread_id,
-                "timestamp": timestamp,
+                "timestamp": started_at,
                 "cwd": str(workspace),
                 "source": "exec",
                 "is_ephemeral": False,
             },
         },
         {
-            "timestamp": timestamp,
+            "timestamp": started_at,
             "type": "turn_context",
             "payload": {
                 "model": model,
@@ -113,7 +143,7 @@ def _write_rollout(
             },
         },
         {
-            "timestamp": timestamp,
+            "timestamp": completed_at,
             "type": "event_msg",
             "payload": {"type": completion},
         },

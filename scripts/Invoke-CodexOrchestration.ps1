@@ -8,12 +8,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CodexOrchestration.Session.ps1')
+. (Join-Path $PSScriptRoot 'CodexOrchestration.Route.ps1')
 
 $BaseRoute = @(Get-CodexBaseRoute -Route $Route)
 if (Test-CodexPathTraversal -Path $OutputDirectory) {
     throw "Output directory path must not contain parent traversal: $OutputDirectory"
 }
 $WorkspacePath = (Resolve-Path -LiteralPath $Workspace).Path
+$ContractSnapshots = @{}
+foreach ($Role in $BaseRoute) {
+    if (-not $ContractSnapshots.ContainsKey($Role)) {
+        $ContractSnapshots[$Role] = Get-CodexRoleContract -Workspace $WorkspacePath -Role $Role
+    }
+}
 $OutputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
 
@@ -48,6 +55,8 @@ $LastNonReviewerFinal = ''
 $SawReviewer = $false
 $Approved = $false
 $RouteValid = $true
+$Failure = ''
+$PreviousCompletedAt = ''
 
 $EventWriter = New-Object System.IO.StreamWriter($EventsPath, $true, $Utf8NoBom)
 $DiagnosticWriter = New-Object System.IO.StreamWriter($DiagnosticsPath, $true, $Utf8NoBom)
@@ -74,6 +83,7 @@ try {
             TaskPrompt = [string]$Request.task_prompt
             UpstreamContext = $UpstreamContext
             OutputDirectory = $DispatchPath
+            RoleContract = $ContractSnapshots[$Role]
         }
         if ($Role -eq 'reviewer') {
             $InvokeArguments.OutputSchema = $SchemaPath
@@ -83,7 +93,13 @@ try {
         $ActualRoute.Add($Role)
         foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $RoleResult.events) {
             if (-not [string]::IsNullOrWhiteSpace($Line)) {
-                $EventWriter.WriteLine($Line)
+                try {
+                    $Line | ConvertFrom-Json -ErrorAction Stop | Out-Null
+                    $EventWriter.WriteLine($Line)
+                }
+                catch {
+                    $DiagnosticWriter.WriteLine("[$DispatchName] Invalid role stdout was excluded from aggregate events.")
+                }
             }
         }
         foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $RoleResult.diagnostics) {
@@ -110,10 +126,22 @@ try {
         $DispatchWriter.Flush()
 
         if (-not $RoleResult.valid) {
-            $DiagnosticWriter.WriteLine("[$DispatchName] Role session validation failed.")
+            $Failure = "Role session validation failed for $DispatchName."
+            $DiagnosticWriter.WriteLine("[$DispatchName] $Failure")
             $RouteValid = $false
             break
         }
+        $TimelineFailure = Test-CodexDispatchTimeline `
+            -StartedAt $RoleResult.started_at `
+            -CompletedAt $RoleResult.completed_at `
+            -PreviousCompletedAt $PreviousCompletedAt
+        if (-not [string]::IsNullOrWhiteSpace($TimelineFailure)) {
+            $Failure = "$DispatchName timestamp validation failed: $TimelineFailure"
+            $DiagnosticWriter.WriteLine("[$DispatchName] $Failure")
+            $RouteValid = $false
+            break
+        }
+        $PreviousCompletedAt = [string]$RoleResult.completed_at
         $RoleFinal = (Get-Content -Raw -Encoding UTF8 -LiteralPath $RoleResult.final).Trim()
         $CompletedContext.Add("Completed $Role result:`n$RoleFinal")
         if ($Role -ne 'reviewer') {
@@ -124,7 +152,8 @@ try {
         $SawReviewer = $true
         $Review = ConvertFrom-CodexReviewerOutput -Text $RoleFinal
         if ($null -eq $Review) {
-            $DiagnosticWriter.WriteLine("[$DispatchName] Reviewer output violated the required schema.")
+            $Failure = "Reviewer output violated the required schema for $DispatchName."
+            $DiagnosticWriter.WriteLine("[$DispatchName] $Failure")
             $RouteValid = $false
             break
         }
@@ -133,7 +162,8 @@ try {
             continue
         }
         if ($RecoveryCount -eq 1) {
-            $DiagnosticWriter.WriteLine("[$DispatchName] Reviewer requested a second correction.")
+            $Failure = "Reviewer requested a second correction for $DispatchName."
+            $DiagnosticWriter.WriteLine("[$DispatchName] $Failure")
             $RouteValid = $false
             break
         }
@@ -163,6 +193,9 @@ finally {
 }
 
 $Success = [bool]($RouteValid -and ((-not $SawReviewer) -or $Approved))
+if (-not $Success -and [string]::IsNullOrWhiteSpace($Failure)) {
+    $Failure = 'Route did not reach a successful terminal state.'
+}
 $AggregateFinal = if ($Success) { $LastNonReviewerFinal } else { '' }
 [System.IO.File]::WriteAllText($FinalPath, $AggregateFinal, $Utf8NoBom)
 $Result = [ordered]@{
@@ -170,6 +203,7 @@ $Result = [ordered]@{
     base_route = @($BaseRoute)
     actual_route = @($ActualRoute)
     recovery_count = $RecoveryCount
+    failure = $Failure
     workspace = $WorkspacePath
     output_directory = $OutputPath
     events = $EventsPath

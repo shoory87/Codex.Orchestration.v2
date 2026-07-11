@@ -13,13 +13,14 @@ function Invoke-CodexRoleSession {
         [Parameter(Mandatory = $true)][string]$TaskPrompt,
         [string]$UpstreamContext = '',
         [Parameter(Mandatory = $true)][string]$OutputDirectory,
-        [string]$OutputSchema = ''
+        [string]$OutputSchema = '',
+        [AllowNull()][pscustomobject]$RoleContract = $null
     )
 
     if (Test-CodexPathTraversal -Path $OutputDirectory) {
         throw "Output directory path must not contain parent traversal: $OutputDirectory"
     }
-    $Contract = Get-CodexRoleContract -Workspace $Workspace -Role $Role
+    $Contract = Resolve-CodexRoleContract -Workspace $Workspace -Role $Role -Snapshot $RoleContract
     $WorkspacePath = (Resolve-Path -LiteralPath $Workspace).Path
     $OutputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
     New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null

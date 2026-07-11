@@ -1,73 +1,4 @@
 $script:CodexRoleNames = @('deep-reasoner', 'worker', 'runner', 'reviewer')
-$script:CodexValidBaseRoutes = @(
-    'runner',
-    'worker,reviewer',
-    'deep-reasoner,worker,reviewer'
-)
-$script:CodexUpstreamContextLimit = 12000
-
-function Get-CodexBaseRoute {
-    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Route)
-
-    $Roles = @($Route -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-    $RouteKey = $Roles -join ','
-    if ($script:CodexValidBaseRoutes -notcontains $RouteKey) {
-        throw "Unsupported Codex orchestration route '$Route'."
-    }
-    return $Roles
-}
-
-function Get-CodexBoundedUpstreamContext {
-    param(
-        [Parameter(Mandatory = $true)]
-        [AllowEmptyCollection()]
-        [System.Collections.Generic.List[string]]$Entries
-    )
-
-    $Context = $Entries -join ([Environment]::NewLine + [Environment]::NewLine)
-    if ($Context.Length -le $script:CodexUpstreamContextLimit) {
-        return $Context
-    }
-    return $Context.Substring($Context.Length - $script:CodexUpstreamContextLimit)
-}
-
-function ConvertFrom-CodexReviewerOutput {
-    param([Parameter(Mandatory = $true)][string]$Text)
-
-    try {
-        $Review = $Text | ConvertFrom-Json -ErrorAction Stop
-    }
-    catch {
-        return $null
-    }
-    if ($Review -isnot [pscustomobject]) {
-        return $null
-    }
-    $PropertyNames = @($Review.PSObject.Properties.Name)
-    if ($PropertyNames.Count -ne 3) {
-        return $null
-    }
-    foreach ($Name in @('verdict', 'summary', 'findings')) {
-        if ($PropertyNames -notcontains $Name) {
-            return $null
-        }
-    }
-    if ($Review.verdict -notin @('approved', 'changes_required')) {
-        return $null
-    }
-    if ($Review.summary -isnot [string] -or [string]::IsNullOrWhiteSpace($Review.summary)) {
-        return $null
-    }
-    if ($null -eq $Review.findings -or $Review.findings -isnot [System.Array]) {
-        return $null
-    }
-    foreach ($Finding in $Review.findings) {
-        if ($Finding -isnot [string] -or [string]::IsNullOrWhiteSpace($Finding)) {
-            return $null
-        }
-    }
-    return $Review
-}
 
 function Test-CodexPathTraversal {
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -152,6 +83,36 @@ function Get-CodexRoleContract {
         reasoning_effort = [string]$Values.model_reasoning_effort
         sandbox = [string]$Values.sandbox_mode
         developer_instructions = $DeveloperInstructions
+    }
+}
+
+function Resolve-CodexRoleContract {
+    param(
+        [Parameter(Mandatory = $true)][string]$Workspace,
+        [Parameter(Mandatory = $true)][string]$Role,
+        [AllowNull()][pscustomobject]$Snapshot = $null
+    )
+
+    if ($null -eq $Snapshot) {
+        return Get-CodexRoleContract -Workspace $Workspace -Role $Role
+    }
+    if ([string]$Snapshot.role -cne $Role) {
+        throw "Role contract snapshot does not match requested role '$Role'."
+    }
+    foreach ($Name in @('model', 'reasoning_effort', 'sandbox', 'developer_instructions')) {
+        if ($null -eq $Snapshot.PSObject.Properties[$Name]) {
+            throw "Role contract snapshot for '$Role' is missing $Name."
+        }
+        if ([string]::IsNullOrWhiteSpace([string]$Snapshot.$Name)) {
+            throw "Role contract snapshot for '$Role' contains an empty $Name."
+        }
+    }
+    return [pscustomobject]@{
+        role = [string]$Snapshot.role
+        model = [string]$Snapshot.model
+        reasoning_effort = [string]$Snapshot.reasoning_effort
+        sandbox = [string]$Snapshot.sandbox
+        developer_instructions = [string]$Snapshot.developer_instructions
     }
 }
 

@@ -19,6 +19,7 @@ from codex_stub_support import (
     reasoning_effort,
     reviewer_response,
     role_response,
+    mutate_role_contracts,
     write_role_capture,
     write_top_level_rollout,
 )
@@ -120,6 +121,8 @@ def main() -> int:
             and configured_effort == effort
             and sandbox == option_value(arguments, "--sandbox")
         )
+        if role == "worker" and os.environ.get("PILOT_STUB_MUTATE_ROLE_CONTRACTS") == "1":
+            mutate_role_contracts(workspace)
     if os.environ.get("PILOT_STUB_OMIT_FINAL") != "1":
         if os.environ.get("PILOT_STUB_EMPTY_FINAL") == "1":
             final_response = "   \n"
