@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,23 @@ ROOT = Path(__file__).resolve().parents[1]
 class RepositoryContractTests(unittest.TestCase):
     def test_agent_contract(self) -> None:
         self.assertEqual(validate_agents(ROOT), [])
+
+    def test_runner_honors_explicit_response_format_before_fallback_envelope(self) -> None:
+        runner = tomllib.loads(ROOT.joinpath(".codex", "agents", "runner.toml").read_text(encoding="utf-8"))
+        instructions = runner["developer_instructions"]
+
+        explicit_format_rule = (
+            "When the original task explicitly requires a response shape or exact format, "
+            "return only that requested format."
+        )
+        fallback_rule = (
+            "Otherwise, return: status, files or commands inspected, concise findings, "
+            "uncertainty, and next action."
+        )
+        self.assertIn(explicit_format_rule, instructions)
+        self.assertIn(fallback_rule, instructions)
+        self.assertLess(instructions.index(explicit_format_rule), instructions.index(fallback_rule))
+        self.assertNotIn("\nReturn:", instructions)
 
     def test_skill_contract(self) -> None:
         self.assertEqual(validate_skill(ROOT), [])
