@@ -20,9 +20,11 @@ class RepositoryContractTests(unittest.TestCase):
             "hosted v2 schema",
             "Invoke-CodexOrchestration.ps1",
             "read-only policy",
-            "global config",
+            "does not modify global config",
+            "CODEX_HOME/sessions",
         ):
             self.assertIn(marker, skill)
+        self.assertNotIn("any file under the user's `~/.codex`", skill)
 
     def test_evaluator_uses_wrapper_without_native_telemetry_module(self) -> None:
         evaluator = ROOT.joinpath("scripts", "Invoke-PilotEvaluation.ps1").read_text(encoding="utf-8")

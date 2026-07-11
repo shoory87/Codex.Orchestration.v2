@@ -133,6 +133,30 @@ class PilotEvaluationTestCase(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def replace_wrapper_with_summary_fault(self, fault: str) -> None:
+        wrapper = self.root / "scripts" / "Invoke-CodexOrchestration.ps1"
+        real_wrapper = wrapper.with_name("Invoke-CodexOrchestration.Real.ps1")
+        wrapper.rename(real_wrapper)
+        fault_command = {
+            "missing": "Remove-Item -LiteralPath (Join-Path $OutputDirectory 'route-summary.json') -Force",
+            "malformed": "Set-Content -Encoding UTF8 -LiteralPath (Join-Path $OutputDirectory 'route-summary.json') -Value '{'",
+        }[fault]
+        wrapper.write_text(
+            "[CmdletBinding()]\n"
+            "param(\n"
+            "    [Parameter(Mandatory = $true)][string]$Workspace,\n"
+            "    [Parameter(Mandatory = $true)][string]$Route,\n"
+            "    [Parameter(Mandatory = $true)][string]$TaskPrompt,\n"
+            "    [Parameter(Mandatory = $true)][string]$OutputDirectory\n"
+            ")\n"
+            "$ErrorActionPreference = 'Stop'\n"
+            "& (Join-Path $PSScriptRoot 'Invoke-CodexOrchestration.Real.ps1') @PSBoundParameters | Out-Null\n"
+            f"{fault_command}\n",
+            encoding="utf-8",
+        )
+        self.git("add", "scripts")
+        self.git("commit", "--quiet", "-m", f"fixture {fault} wrapper summary")
+
     def run_runner(
         self,
         *arguments: str,

@@ -63,7 +63,7 @@ foreach ($CurrentMode in $Modes) {
         New-Item -ItemType File -Path $DiagnosticsPath | Out-Null
         $TaskPrompt = Get-Content -Raw -Encoding UTF8 -LiteralPath $PromptFile[0].FullName
         $RecoveryCount = 0
-        $WrapperSuccess = $true
+        $WrapperSuccess = $false
         $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         $PreviousErrorActionPreference = $ErrorActionPreference
         if ($CurrentMode -eq 'baseline') {

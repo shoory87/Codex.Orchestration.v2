@@ -5,7 +5,7 @@ description: Use only when explicitly invoked to run a deterministic repository-
 
 # Codex Orchestrator
 
-The current hosted v2 schema cannot select repository custom-agent types or enforce their model contracts. Do not use native `spawn_agent` for this pilot. `scripts/Invoke-CodexOrchestration.ps1` is the executable pilot surface: it starts one top-level Codex session per role and verifies the persisted model, reasoning effort, sandbox, timestamps, completion, and final output.
+The current hosted v2 schema cannot select repository custom-agent types or enforce their model contracts. Do not use native `spawn_agent` for this pilot. `scripts/Invoke-CodexOrchestration.ps1` is the executable pilot surface: it starts one top-level Codex session per role. Normal Codex role sessions persist rollouts under `CODEX_HOME/sessions`; the wrapper verifies those records for the model, reasoning effort, sandbox, timestamps, completion, and final output.
 
 ## Roles
 
@@ -56,4 +56,4 @@ Every agent response must return: status, files, validation, risks, and next act
 - Do not perform destructive commands, external writes, deployment, purchases, or messages unless the user separately authorizes them.
 - Never weaken the controller's read-only policy or grant write access to deep-reasoner, runner, or reviewer.
 - If worker cannot write, stop and inspect project trust, sandbox inheritance, and permission mode. Do not weaken permissions automatically.
-- Never modify global config or any file under the user's `~/.codex`; the wrapper is repository-scoped and explicit opt-in only.
+- The wrapper does not modify global config or policy files. Normal role-session rollout persistence under `CODEX_HOME/sessions` is expected evidence, not a configuration change; the wrapper remains repository-scoped and explicit opt-in only.

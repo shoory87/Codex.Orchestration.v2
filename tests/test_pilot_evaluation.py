@@ -169,6 +169,28 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         dispatches = Path(row["telemetry"]).read_text(encoding="utf-8-sig").splitlines()
         self.assertEqual(len([line for line in dispatches if line.strip()]), 4)
 
+    def assert_wrapper_summary_fault_fails_closed(self, fault: str) -> None:
+        self.replace_wrapper_with_summary_fault(fault)
+
+        result = self.run_runner(
+            "-Mode", "orchestrated",
+            "-Cases", "1",
+            "-RunId", f"summary-{fault}",
+        )
+
+        self.assertEqual(result.returncode, 1)
+        row = self.read_rows(f"summary-{fault}")[0]
+        self.assertEqual(row["exit_code"], "1")
+        self.assertEqual(row["event_validation_ok"], "True")
+        self.assertEqual(row["final_validation_ok"], "True")
+        self.assertEqual(row["telemetry_validation_ok"], "False")
+
+    def test_missing_wrapper_summary_fails_closed_with_other_artifacts_valid(self) -> None:
+        self.assert_wrapper_summary_fault_fails_closed("missing")
+
+    def test_malformed_wrapper_summary_fails_closed_with_other_artifacts_valid(self) -> None:
+        self.assert_wrapper_summary_fault_fails_closed("malformed")
+
     def test_utf8_boundary_preflight_rejects_inexact_readme(self) -> None:
         self.write_readme(BOUNDARIES[:-1])
 
