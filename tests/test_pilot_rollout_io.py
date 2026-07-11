@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PilotRolloutIoTests(unittest.TestCase):
-    def test_accepts_real_payload_creation_before_outer_meta_timestamp(self) -> None:
+    def test_accepts_real_persisted_metadata_without_ephemeral_property(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             session_root = Path(temporary) / "sessions"
             session_root.mkdir()
@@ -28,7 +28,6 @@ class PilotRolloutIoTests(unittest.TestCase):
                         "id": "thread",
                         "session_id": "thread",
                         "timestamp": payload_started,
-                        "is_ephemeral": False,
                     },
                 },
                 {

@@ -93,6 +93,26 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("PilotMaxRecords", safe_io)
         self.assertIn("ReparsePoint", safe_io)
 
+    def test_implementation_prompts_prescribe_exact_root_unittest_commands(self) -> None:
+        test_names = {
+            3: "test_greeting.py",
+            4: "test_calculator.py",
+            5: "test_inventory.py",
+            6: "test_orders.py",
+            7: "test_cache.py",
+            8: "test_transfer.py",
+        }
+        prompt_root = ROOT / "tests" / "pilot-prompts"
+        for case, test_name in test_names.items():
+            prompt = next(prompt_root.glob(f"{case:02d}-*.txt")).read_text(encoding="utf-8")
+            command = f"python -m unittest -v work/case-{case:02d}/{test_name}"
+            with self.subTest(case=case):
+                self.assertIn(command, prompt)
+                self.assertIn("repository root", prompt.lower())
+                self.assertIn("no command chaining", prompt.lower())
+                if case in (4, 6, 7):
+                    self.assertIn("same exact command", prompt.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

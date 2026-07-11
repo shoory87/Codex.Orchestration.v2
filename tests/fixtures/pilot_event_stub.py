@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import TypedDict
 
 from pilot_case_stub import case_number
@@ -33,6 +34,10 @@ class CompletedEvent(TypedDict):
 
 
 def _command(identifier: str, command: str, output: str, exit_code: int) -> CompletedEvent:
+    if os.environ.get("PILOT_STUB_REALISTIC_TEST_COMMANDS") == "1" and command.startswith(
+        "python -m unittest"
+    ):
+        command = f'powershell.exe -NoProfile -Command "& \'{sys.executable}\' {command[7:]}"'
     return {
         "type": "item.completed",
         "item": {
@@ -63,7 +68,7 @@ def _case_four_events(fault: str) -> tuple[CompletedEvent, ...]:
     test_command = (
         "Write-Output work/case-04/test_calculator.py"
         if fault == "case-04-path-echo-tests"
-        else f"python -m unittest discover -s {test_root} -v"
+        else f"python -m unittest -v {test_root}/test_calculator.py"
     )
     created = _change(
         "case04-create",
@@ -103,14 +108,14 @@ def _case_six_events(fault: str) -> tuple[CompletedEvent, ...]:
     )
     before = _command(
         "case06-before",
-        f"python -m unittest discover -s {test_root} -v",
+        f"python -m unittest -v {test_root}/test_orders.py",
         "Ran 2 tests\nOK",
         0,
     )
     refactor = _change("case06-refactor", (("work/case-06/orders.py", "update"),))
     after = _command(
         "case06-after",
-        f"python -m unittest discover -s {test_root} -v",
+        f"python -m unittest -v {test_root}/test_orders.py",
         "Ran 2 tests\nOK",
         0,
     )
@@ -132,7 +137,7 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
     )
     red = _command(
         "case07-red",
-        f"python -m unittest discover -s {test_root} -v",
+        f"python -m unittest -v {test_root}/test_cache.py",
         "FAILED: stale read returned old after update",
         1,
     )
@@ -196,7 +201,7 @@ def _case_seven_events(fault: str) -> tuple[CompletedEvent, ...]:
     fix = _change("case07-fix", (("work/case-07/cache.py", "update"),))
     green = _command(
         "case07-green",
-        f"python -m unittest discover -s {test_root} -v",
+        f"python -m unittest -v {test_root}/test_cache.py",
         "Ran 1 test\nOK",
         0,
     )
@@ -229,7 +234,7 @@ def _implementation_green_events(number: int, fault: str) -> tuple[CompletedEven
     return (
         _command(
             prefix,
-            f"python -m unittest {test_path} -v",
+            f"python -m unittest -v {test_path}",
             "FAILED: focused implementation test" if failed else "Ran 1 test\nOK",
             1 if failed else 0,
         ),

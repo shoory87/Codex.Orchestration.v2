@@ -86,8 +86,8 @@ function Add-PilotRolloutLine {
             $State.meta_session_id = [string]$Record.payload.session_id
             $State.meta_timestamp = [string]$Record.timestamp
             $State.meta_payload_timestamp = [string]$Record.payload.timestamp
-            $State.meta_ephemeral_valid = (
-                $Record.payload.PSObject.Properties.Name -ccontains 'is_ephemeral' -and
+            $HasEphemeral = $Record.payload.PSObject.Properties.Name -ccontains 'is_ephemeral'
+            $State.meta_ephemeral_valid = -not $HasEphemeral -or (
                 $Record.payload.is_ephemeral -is [bool] -and
                 -not [bool]$Record.payload.is_ephemeral
             )

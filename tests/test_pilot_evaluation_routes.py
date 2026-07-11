@@ -237,3 +237,14 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
                 row = self.read_rows(run_id)[0]
                 self.assertEqual(row["telemetry_validation_ok"], "True")
                 self.assertEqual(row["case_validation_ok"], "False")
+
+    def test_accepts_realistic_outer_powershell_unittest_events_for_all_cases(self) -> None:
+        result = self.run_runner(
+            "-Mode", "baseline", "-Cases", "3,4,5,6,7,8", "-RunId", "real-test-events",
+            environment={"PILOT_STUB_REALISTIC_TEST_COMMANDS": "1"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = self.read_rows("real-test-events")
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(row["case_validation_ok"] == "True" for row in rows))

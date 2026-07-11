@@ -71,6 +71,8 @@ Write-Output (Test-PilotGreenTestEvidence -Evidence $Evidence -Case 3)
             "python -m unittest work/case-03/test_greeting.py < result.txt",
             "python -m unittest work/case-03/test_greeting.py\nWrite-Output OK",
             "python -m unittest work/case-99/test_other.py work/case-03/test_greeting.py",
+            "python -m unittest -v test_greeting.py",
+            "python -m unittest -v .\\test_greeting.py",
             "powershell -Command \"python -m unittest discover -s work/case-99 -v; Write-Output work/case-03/test_greeting.py\"",
         )
         for command in commands:
