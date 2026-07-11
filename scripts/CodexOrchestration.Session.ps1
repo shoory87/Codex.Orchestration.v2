@@ -105,11 +105,18 @@ function Invoke-CodexRoleSession {
         $PreviousOutputEncoding = $global:OutputEncoding
         try {
             $ErrorActionPreference = 'Continue'
-            $global:OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-            $Prompt |
-                & codex @CodexArguments 2> $RawDiagnosticsPath |
-                Set-Content -Encoding UTF8 -LiteralPath $EventsPath
-            $ExitCode = $LASTEXITCODE
+            $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            $global:OutputEncoding = $Utf8NoBom
+            $EventWriter = New-Object System.IO.StreamWriter($EventsPath, $false, $Utf8NoBom)
+            try {
+                $Prompt |
+                    & codex @CodexArguments 2> $RawDiagnosticsPath |
+                    ForEach-Object { $EventWriter.WriteLine([string]$_) }
+                $ExitCode = $LASTEXITCODE
+            }
+            finally {
+                $EventWriter.Dispose()
+            }
         }
         finally {
             $ErrorActionPreference = $PreviousErrorActionPreference

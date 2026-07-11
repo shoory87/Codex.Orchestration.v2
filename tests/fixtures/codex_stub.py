@@ -125,7 +125,7 @@ def main() -> int:
     if os.environ.get("PILOT_STUB_DIAGNOSTIC") == "1":
         print("stub diagnostic", file=sys.stderr)
 
-    parent_id = str(uuid4())
+    parent_id = os.environ.get("PILOT_STUB_THREAD_ID", str(uuid4()))
     if os.environ.get("PILOT_STUB_INVALID_JSON") == "1":
         print("not-json")
     else:

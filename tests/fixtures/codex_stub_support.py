@@ -4,6 +4,7 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 
 def option_value(arguments: list[str], name: str) -> str:
@@ -70,27 +71,16 @@ def reviewer_response() -> str:
     return json.dumps(response, ensure_ascii=False)
 
 
-def write_top_level_rollout(
+def _write_rollout(
+    session_dir: Path,
     thread_id: str,
     workspace: Path,
     model: str,
     effort: str,
     sandbox: str,
+    completion: str,
 ) -> None:
-    if os.environ.get("PILOT_STUB_MISSING_ROLLOUT") == "1":
-        return
-    codex_home = Path(os.environ["CODEX_HOME"])
-    session_dir = codex_home / "sessions" / "2026" / "07" / "11"
-    session_dir.mkdir(parents=True, exist_ok=True)
-    actual_model = os.environ.get("PILOT_STUB_MODEL_OVERRIDE", model)
-    actual_effort = os.environ.get("PILOT_STUB_EFFORT_OVERRIDE", effort)
-    actual_sandbox = os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox)
     timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    completion = (
-        "turn_aborted"
-        if os.environ.get("PILOT_STUB_INCOMPLETE_COMPLETION") == "1"
-        else "task_complete"
-    )
     records = (
         {
             "timestamp": timestamp,
@@ -108,9 +98,9 @@ def write_top_level_rollout(
             "timestamp": timestamp,
             "type": "turn_context",
             "payload": {
-                "model": actual_model,
-                "effort": actual_effort,
-                "sandbox_policy": {"type": actual_sandbox},
+                "model": model,
+                "effort": effort,
+                "sandbox_policy": {"type": sandbox},
             },
         },
         {
@@ -123,4 +113,42 @@ def write_top_level_rollout(
     rollout.write_text(
         "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
         encoding="utf-8",
+    )
+
+
+def write_top_level_rollout(
+    thread_id: str,
+    workspace: Path,
+    model: str,
+    effort: str,
+    sandbox: str,
+) -> None:
+    codex_home = Path(os.environ["CODEX_HOME"])
+    session_dir = codex_home / "sessions" / "2026" / "07" / "11"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    if os.environ.get("PILOT_STUB_UNRELATED_ROLLOUT") == "1":
+        _write_rollout(
+            session_dir,
+            str(uuid4()),
+            workspace,
+            "unrelated-model",
+            "unrelated-effort",
+            "read-only",
+            "task_complete",
+        )
+    if os.environ.get("PILOT_STUB_MISSING_ROLLOUT") == "1":
+        return
+    completion = (
+        "turn_aborted"
+        if os.environ.get("PILOT_STUB_INCOMPLETE_COMPLETION") == "1"
+        else "task_complete"
+    )
+    _write_rollout(
+        session_dir,
+        thread_id,
+        workspace,
+        os.environ.get("PILOT_STUB_MODEL_OVERRIDE", model),
+        os.environ.get("PILOT_STUB_EFFORT_OVERRIDE", effort),
+        os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox),
+        completion,
     )

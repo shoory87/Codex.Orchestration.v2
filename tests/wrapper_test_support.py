@@ -72,7 +72,10 @@ $Arguments = @{
 if (-not [string]::IsNullOrWhiteSpace($OutputSchema)) {
     $Arguments.OutputSchema = $OutputSchema
 }
+$global:OutputEncoding = New-Object System.Text.UnicodeEncoding($false, $false)
+$OutputEncodingBefore = $global:OutputEncoding.WebName
 $Result = Invoke-CodexRoleSession @Arguments
+$OutputEncodingAfter = $global:OutputEncoding.WebName
 $EnvironmentAfter = @{}
 foreach ($Name in $ProtectedNames) {
     $EnvironmentAfter[$Name] = [Environment]::GetEnvironmentVariable($Name, 'Process')
@@ -80,6 +83,8 @@ foreach ($Name in $ProtectedNames) {
 [pscustomobject]@{
     result = $Result
     environment_after = $EnvironmentAfter
+    output_encoding_before = $OutputEncodingBefore
+    output_encoding_after = $OutputEncodingAfter
 } | ConvertTo-Json -Depth 8 -Compress
 """,
             encoding="utf-8",

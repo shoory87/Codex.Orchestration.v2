@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import json
 import subprocess
 from pathlib import Path
@@ -33,6 +34,8 @@ class RoleResult(TypedDict):
 class HarnessPayload(TypedDict):
     result: RoleResult
     environment_after: dict[str, str]
+    output_encoding_before: str
+    output_encoding_after: str
 
 
 class WrapperRoleSessionTests(WrapperTestCase):
@@ -104,6 +107,16 @@ class WrapperRoleSessionTests(WrapperTestCase):
 
         for name, value in payload["environment_after"].items():
             self.assertEqual(value, f"parent-{name}")
+        self.assertEqual(payload["output_encoding_after"], payload["output_encoding_before"])
+
+    def test_restores_output_encoding_after_failing_child(self) -> None:
+        payload = self._role_result(
+            self.run_role_session(environment={"PILOT_STUB_EXIT_CODE": "7"})
+        )
+
+        self.assertFalse(payload["result"]["valid"])
+        self.assertEqual(payload["result"]["exit_code"], 7)
+        self.assertEqual(payload["output_encoding_after"], payload["output_encoding_before"])
 
     def test_passes_optional_output_schema(self) -> None:
         schema = self.root / "reviewer-output.schema.json"
@@ -133,7 +146,9 @@ class WrapperRoleSessionTests(WrapperTestCase):
             )
         )["result"]
 
-        event_lines = Path(result["events"]).read_text(encoding="utf-8-sig").splitlines()
+        events = Path(result["events"]).read_bytes()
+        self.assertFalse(events.startswith(codecs.BOM_UTF8))
+        event_lines = events.decode("utf-8").splitlines()
         self.assertTrue(all(json.loads(line) for line in event_lines if line.strip()))
         self.assertIn("stub diagnostic", Path(result["diagnostics"]).read_text(encoding="utf-8-sig"))
 
@@ -207,6 +222,47 @@ class WrapperRoleSessionTests(WrapperTestCase):
 
     def test_rejects_missing_rollout(self) -> None:
         self._assert_invalid({"PILOT_STUB_MISSING_ROLLOUT": "1"})
+
+    def test_ignores_stale_matching_and_fresh_unrelated_rollouts(self) -> None:
+        thread_id = "00000000-0000-0000-0000-000000000123"
+        stale_dir = self.codex_home / "sessions" / "2025" / "01" / "01"
+        stale_dir.mkdir(parents=True)
+        records = (
+            {"timestamp": "2025-01-01T00:00:00Z", "type": "session_meta", "payload": {"id": thread_id}},
+            {
+                "timestamp": "2025-01-01T00:00:00Z",
+                "type": "turn_context",
+                "payload": {
+                    "model": "gpt-5.6-luna",
+                    "effort": "low",
+                    "sandbox_policy": {"type": "read-only"},
+                },
+            },
+            {
+                "timestamp": "2025-01-01T00:00:00Z",
+                "type": "event_msg",
+                "payload": {"type": "task_complete"},
+            },
+        )
+        stale_dir.joinpath("rollout-stale.jsonl").write_text(
+            "".join(json.dumps(record) + "\n" for record in records),
+            encoding="utf-8",
+        )
+
+        result = self._role_result(
+            self.run_role_session(
+                environment={
+                    "PILOT_STUB_THREAD_ID": thread_id,
+                    "PILOT_STUB_MISSING_ROLLOUT": "1",
+                    "PILOT_STUB_UNRELATED_ROLLOUT": "1",
+                }
+            )
+        )["result"]
+
+        self.assertEqual(result["thread_id"], thread_id)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertEqual(len(tuple(self.codex_home.joinpath("sessions").rglob("*.jsonl"))), 2)
 
     def test_rejects_incomplete_completion(self) -> None:
         result = self._assert_invalid({"PILOT_STUB_INCOMPLETE_COMPLETION": "1"})
