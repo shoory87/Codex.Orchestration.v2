@@ -29,6 +29,12 @@ AGENTS = {
     "runner": ("gpt-5.6-luna", "low", "read-only"),
     "reviewer": ("gpt-5.6-terra", "high", "read-only"),
 }
+DEVELOPER_INSTRUCTIONS = {
+    "deep-reasoner": "근거와 추론을 분리하고 어려운 문제만 분석합니다.",
+    "worker": "할당된 파일만 수정하고 관련 검증을 실행합니다.",
+    "runner": "읽기 전용 검색과 결정적 요약만 수행합니다.",
+    "reviewer": "실제 변경과 검증 근거를 독립적으로 검토합니다.",
+}
 
 
 class PilotEvaluationTestCase(unittest.TestCase):
@@ -97,9 +103,13 @@ class PilotEvaluationTestCase(unittest.TestCase):
         for role, (model, effort, sandbox) in AGENTS.items():
             self.root.joinpath(".codex", "agents", f"{role}.toml").write_text(
                 f'name = "{role}"\n'
+                f'description = "Fixture contract for {role}."\n'
                 f'model = "{model}"\n'
                 f'model_reasoning_effort = "{effort}"\n'
-                f'sandbox_mode = "{sandbox}"\n',
+                f'sandbox_mode = "{sandbox}"\n'
+                'developer_instructions = """\n'
+                f'{DEVELOPER_INSTRUCTIONS[role]}\n'
+                '"""\n',
                 encoding="utf-8",
             )
 

@@ -14,17 +14,21 @@ from pathlib import Path
 from uuid import uuid4
 
 
+from codex_stub_support import (
+    option_value,
+    reasoning_effort,
+    reviewer_response,
+    write_role_capture,
+    write_top_level_rollout,
+)
+
+
 MODEL_BY_ROLE = {
     "deep-reasoner": ("gpt-5.6-sol", "xhigh", "read-only"),
     "worker": ("gpt-5.6-terra", "medium", "workspace-write"),
     "runner": ("gpt-5.6-luna", "low", "read-only"),
     "reviewer": ("gpt-5.6-terra", "high", "read-only"),
 }
-
-
-def option_value(arguments: list[str], name: str) -> str:
-    index = arguments.index(name)
-    return arguments[index + 1]
 
 
 def requested_roles(prompt: str) -> tuple[str, ...]:
@@ -99,13 +103,24 @@ def main() -> int:
         print("unsupported stub command", file=sys.stderr)
         return 2
 
+    sys.stdin.reconfigure(encoding="utf-8", errors="strict")
     prompt = sys.stdin.read()
     workspace = Path(option_value(arguments, "--cd"))
     final_path = Path(option_value(arguments, "--output-last-message"))
     final_path.parent.mkdir(parents=True, exist_ok=True)
+    is_role_session = "--ignore-user-config" in arguments
     if os.environ.get("PILOT_STUB_OMIT_FINAL") != "1":
-        final_path.write_text("STUB_OK\n", encoding="utf-8")
+        if os.environ.get("PILOT_STUB_EMPTY_FINAL") == "1":
+            final_response = "   \n"
+        elif is_role_session and "--output-schema" in arguments:
+            final_response = reviewer_response() + "\n"
+        else:
+            final_response = "STUB_OK\n"
+        final_path.write_text(final_response, encoding="utf-8")
     (final_path.parent / "captured-prompt.txt").write_text(prompt, encoding="utf-8")
+
+    if is_role_session:
+        write_role_capture(arguments, final_path)
 
     if os.environ.get("PILOT_STUB_DIAGNOSTIC") == "1":
         print("stub diagnostic", file=sys.stderr)
@@ -114,8 +129,20 @@ def main() -> int:
     if os.environ.get("PILOT_STUB_INVALID_JSON") == "1":
         print("not-json")
     else:
-        print(json.dumps({"type": "thread.started", "thread_id": parent_id}))
+        thread_event = {"type": "thread.started"}
+        if os.environ.get("PILOT_STUB_OMIT_THREAD_ID") != "1":
+            thread_event["thread_id"] = parent_id
+        print(json.dumps(thread_event))
         print(json.dumps({"type": "turn.completed"}))
+
+    if is_role_session:
+        write_top_level_rollout(
+            parent_id,
+            workspace,
+            option_value(arguments, "--model"),
+            reasoning_effort(arguments),
+            option_value(arguments, "--sandbox"),
+        )
 
     marker_dir = workspace / "work" / "case-03"
     if "greeting.py" in prompt:
