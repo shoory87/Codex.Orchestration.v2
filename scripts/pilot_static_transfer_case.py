@@ -215,6 +215,22 @@ def _exact_mutations(transfer: ast.FunctionDef, source: str, target: str, amount
     )
 
 
+def _ordered_comparison(
+    node: ast.AST,
+    lower: Callable[[ast.AST], bool],
+    upper: Callable[[ast.AST], bool],
+) -> bool:
+    return (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and len(node.comparators) == 1
+        and (
+            isinstance(node.ops[0], ast.Lt) and lower(node.left) and upper(node.comparators[0])
+            or isinstance(node.ops[0], ast.Gt) and lower(node.comparators[0]) and upper(node.left)
+        )
+    )
+
+
 def _case_eight(trees: tuple[ast.Module, ...]) -> bool:
     transfer = _function(trees[0], "transfer")
     if transfer is None or len(transfer.args.args) < 3:
@@ -234,15 +250,11 @@ def _case_eight(trees: tuple[ast.Module, ...]) -> bool:
     if len(guards) < 2 or not _exact_mutations(transfer, source, target, amount):
         return False
     negative_guard = any(
-        amount in {_name(node) for node in ast.walk(guard.test)}
-        and 0 in _constants(guard.test)
-        and any(isinstance(node, ast.Lt) for node in ast.walk(guard.test))
+        _ordered_comparison(guard.test, lambda node: _name(node) == amount, lambda node: _int_value(node) == 0)
         for _, guard in guards
     )
     insufficient_guard = any(
-        {source, amount}.issubset({_name(node) for node in ast.walk(guard.test)})
-        and any(_balance_ref(node, source) for node in ast.walk(guard.test))
-        and any(isinstance(node, ast.Lt) for node in ast.walk(guard.test))
+        _ordered_comparison(guard.test, lambda node: _balance_ref(node, source), lambda node: _name(node) == amount)
         for _, guard in guards
     )
     methods = {method.name: method for method in _test_methods(trees[1])}

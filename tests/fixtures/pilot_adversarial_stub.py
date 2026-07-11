@@ -63,6 +63,21 @@ def write_adversarial_case(workspace: Path) -> None:
             ),
             encoding="utf-8",
         )
+    elif semantic_fault == "case-08-reversed-negative-guard":
+        path = workspace / "work" / "case-08" / "transfer.py"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("amount < 0", "0 < amount"),
+            encoding="utf-8",
+        )
+    elif semantic_fault == "case-08-reversed-insufficient-guard":
+        path = workspace / "work" / "case-08" / "transfer.py"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "account_from['balance'] < amount",
+                "amount < account_from['balance']",
+            ),
+            encoding="utf-8",
+        )
     fault = os.environ.get("PILOT_STUB_ADVERSARIAL", "")
     if not fault:
         return

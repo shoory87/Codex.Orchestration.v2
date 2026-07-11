@@ -191,6 +191,8 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (8, "case-08-wrong-field-mutations"),
             (8, "case-08-tautological-balances"),
             (8, "case-08-decoupled-transfer-calls"),
+            (8, "case-08-reversed-negative-guard"),
+            (8, "case-08-reversed-insufficient-guard"),
         )
         for index, (case, fault) in enumerate(faults):
             with self.subTest(case=case, fault=fault):
