@@ -78,6 +78,42 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(self.read_rows(run_id)[0]["telemetry_validation_ok"], "False")
 
+    def test_rejects_tampered_persisted_rollouts(self) -> None:
+        self.replace_wrapper_with_artifact_faults()
+        faults = (
+            "dispatch-outside-rollout",
+            "dispatch-wrong-existing-rollout",
+            "dispatch-malformed-rollout",
+            "dispatch-thread-mismatch",
+            "dispatch-session-id-mismatch",
+            "dispatch-rollout-model",
+            "dispatch-rollout-effort",
+            "dispatch-rollout-sandbox",
+            "dispatch-rollout-completion",
+            "dispatch-rollout-started",
+            "dispatch-rollout-completed",
+            "dispatch-ephemeral",
+        )
+        for index, fault in enumerate(faults):
+            with self.subTest(fault=fault):
+                run_id = f"rollout-{index:02d}"
+
+                result = self.run_runner(
+                    "-Mode",
+                    "orchestrated",
+                    "-Cases",
+                    "3",
+                    "-RunId",
+                    run_id,
+                    environment={"PILOT_STUB_ARTIFACT_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                row = self.read_rows(run_id)[0]
+                self.assertEqual(row["telemetry_validation_ok"], "False")
+                diagnostics = Path(row["diagnostics"]).read_text(encoding="utf-8-sig")
+                self.assertIn("Wrapper telemetry invalid", diagnostics)
+
     def test_rejects_wrong_model(self) -> None:
         self.assert_telemetry_failure("route-model", {"PILOT_STUB_MODEL_OVERRIDE": "wrong-model"})
 

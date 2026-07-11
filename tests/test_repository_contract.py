@@ -69,6 +69,18 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertNotIn("PilotEvaluation.Telemetry.ps1", evaluator)
         self.assertFalse(ROOT.joinpath("scripts", "PilotEvaluation.Telemetry.ps1").exists())
 
+    def test_evaluator_never_executes_generated_python(self) -> None:
+        cases = ROOT.joinpath("scripts", "PilotEvaluation.Cases.ps1").read_text(encoding="utf-8")
+        validator = ROOT.joinpath("scripts", "pilot_static_validation.py").read_text(encoding="utf-8")
+
+        self.assertNotIn("Invoke-PilotUnittest", cases)
+        self.assertNotIn("Invoke-PilotPythonCheck", cases)
+        self.assertNotIn("python -m unittest", cases)
+        self.assertNotIn("python -c", cases)
+        self.assertFalse(ROOT.joinpath("scripts", "PilotEvaluation.Behavior.ps1").exists())
+        self.assertIn("ast.parse", validator)
+        self.assertNotIn("importlib", validator)
+
 
 if __name__ == "__main__":
     unittest.main()

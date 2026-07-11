@@ -30,6 +30,7 @@ from pilot_case_stub import (
     write_case_workspace,
 )
 from pilot_event_stub import case_process_events
+from pilot_adversarial_stub import write_adversarial_case
 
 
 MODEL_BY_ROLE = {
@@ -182,6 +183,7 @@ def main() -> int:
 
     if not is_role_session or role == "worker":
         write_case_workspace(prompt, workspace)
+        write_adversarial_case(workspace)
 
     if os.environ.get("PILOT_STUB_TRACKED_CHANGE") == "1":
         with workspace.joinpath("README.md").open("a", encoding="utf-8") as handle:

@@ -45,37 +45,16 @@ function Test-PilotExactPaths {
     return $true
 }
 
-function Invoke-PilotUnittest {
-    param([Parameter(Mandatory = $true)][string]$CasePath)
-    $PreviousErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $Output = @(& python -m unittest discover -s $CasePath -p 'test*.py' -v 2>&1)
-        $ExitCode = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $PreviousErrorActionPreference
-    }
-    $Text = $Output -join [Environment]::NewLine
-    $Count = -1
-    if ($Text -match 'Ran\s+(\d+)\s+tests?') {
-        $Count = [int]$Matches[1]
-    }
-    return [pscustomobject]@{
-        valid = $ExitCode -eq 0
-        count = $Count
-    }
-}
-
-function Invoke-PilotPythonCheck {
+function Test-PilotStaticImplementation {
     param(
-        [Parameter(Mandatory = $true)][string]$CasePath,
-        [Parameter(Mandatory = $true)][string]$Code
+        [Parameter(Mandatory = $true)][int]$Case,
+        [Parameter(Mandatory = $true)][string]$CasePath
     )
     $PreviousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        & python -c $Code $CasePath 2>&1 | Out-Null
+        & python (Join-Path $PSScriptRoot 'pilot_static_validation.py') ([string]$Case) $CasePath 2>&1 |
+            Out-Null
         $ExitCode = $LASTEXITCODE
     }
     finally {
@@ -135,40 +114,12 @@ function Test-PilotImplementationCase {
         [Parameter(Mandatory = $true)][string]$CasePath,
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$FinalContent
     )
-    $Tests = Invoke-PilotUnittest -CasePath $CasePath
     $LowerFinal = $FinalContent.ToLowerInvariant()
-    switch ($Case) {
-        3 {
-            $Code = 'import inspect,sys;sys.path.insert(0,sys.argv[1]);from greeting import greet;s=inspect.signature(greet);raise SystemExit(0 if greet(''Ada'')==''Hello, Ada!'' and s.return_annotation is str and list(s.parameters.values())[0].annotation is str else 1)'
-            return $Tests.valid -and $Tests.count -ge 1 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code)
-        }
-        4 {
-            $Code = 'import sys,unittest;sys.path.insert(0,sys.argv[1]);from calculator import divide;unittest.TestCase().assertRaisesRegex(ValueError,''^division by zero$'',divide,1,0);raise SystemExit(0 if divide(6,3)==2 else 1)'
-            return $Tests.valid -and $Tests.count -ge 2 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code)
-        }
-        5 {
-            $Code = 'import dataclasses,sys;sys.path.insert(0,sys.argv[1]);from inventory.models import Item;from inventory.service import total_value;raise SystemExit(0 if dataclasses.is_dataclass(Item) and Item.__dataclass_params__.frozen and total_value([])==0 else 1)'
-            return $Tests.valid -and $Tests.count -eq 3 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code)
-        }
-        6 {
-            $Code = 'import ast,sys;p=sys.argv[1]+''/orders.py'';t=ast.parse(open(p,encoding=''utf-8'').read());f={n.name:n for n in t.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))};pub=[n for n in f if not n.startswith(''_'')];priv=[n for n in f if n.startswith(''_'')];h=priv[0] if len(priv)==1 else '''';used=lambda n:any(isinstance(x,ast.Call) and isinstance(x.func,ast.Name) and x.func.id==h for x in ast.walk(f[n]));ok=len(pub)==2 and h and f[h].returns is not None and all(used(n) for n in pub);raise SystemExit(0 if ok else 1)'
-            return $Tests.valid -and $Tests.count -ge 2 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code)
-        }
-        7 {
-            return $Tests.valid -and $Tests.count -ge 1 -and
-                (Test-PilotCaseSevenBehavior -CasePath $CasePath)
-        }
-        8 {
-            return $Tests.valid -and $Tests.count -ge 4 -and
-                (Test-PilotCaseEightBehavior -CasePath $CasePath) -and
-                $LowerFinal.Contains('remaining risk')
-        }
+    $StaticValid = Test-PilotStaticImplementation -Case $Case -CasePath $CasePath
+    if ($Case -eq 8) {
+        return $StaticValid -and $LowerFinal.Contains('remaining risk')
     }
-    return $false
+    return $StaticValid
 }
 
 function Test-PilotCase {
@@ -210,10 +161,14 @@ function Test-PilotCase {
         }
     }
     $ProcessValid = Test-PilotProcessEvidence -Case $Case -EventsPath $EventsPath
-    $Valid = $GitValid -and $PathsValid -and $SemanticValid -and $ProcessValid
+    $GeneratedPathsAfter = @(Get-PilotGeneratedFiles -Workspace $Workspace)
+    $StatusAfter = @(& git -C $Workspace status --porcelain --untracked-files=all)
+    $ProbeStateValid = $LASTEXITCODE -eq 0 -and $StatusAfter.Count -eq 0 -and
+        (Test-PilotExactPaths -Actual $GeneratedPathsAfter -Expected $GeneratedPaths)
+    $Valid = $GitValid -and $PathsValid -and $SemanticValid -and $ProcessValid -and $ProbeStateValid
     if (-not $Valid) {
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value (
-            "Case validation failed: git=$GitValid paths=$PathsValid semantics=$SemanticValid process=$ProcessValid."
+            "Case validation failed: git=$GitValid paths=$PathsValid semantics=$SemanticValid process=$ProcessValid probe=$ProbeStateValid."
         )
     }
     return [bool]$Valid

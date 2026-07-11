@@ -13,12 +13,12 @@ $PromptDir = Join-Path $Root 'tests\pilot-prompts'
 $FixtureDir = Join-Path $Root 'tests\pilot-fixtures'
 $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RouteValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Cases.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.ProcessEvidence.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.CommandEvidence.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.CacheEvidence.ps1')
-. (Join-Path $PSScriptRoot 'PilotEvaluation.Behavior.ps1')
 
 function Get-OrchestratedRoute {
     param([int]$Case)
@@ -39,6 +39,11 @@ if ([string]::IsNullOrWhiteSpace($RunId)) {
     $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
 }
 $RunDirectory = Initialize-RunDirectory -Identifier $RunId
+$CodexHome = [Environment]::GetEnvironmentVariable('CODEX_HOME', 'Process')
+if ([string]::IsNullOrWhiteSpace($CodexHome)) {
+    $CodexHome = Join-Path $HOME '.codex'
+}
+$SessionRoot = Join-Path $CodexHome 'sessions'
 python (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all
 if ($LASTEXITCODE -ne 0) {
     throw 'Static orchestration contract validation failed.'
@@ -113,6 +118,7 @@ foreach ($CurrentMode in $Modes) {
                     dispatches = $TelemetryPath
                     route_summary = $RouteSummaryPath
                 } `
+                -SessionRoot $SessionRoot `
                 -DiagnosticsPath $DiagnosticsPath
             $RecoveryCount = [int]$TelemetryResult.recovery_count
             $WrapperSuccess = $WrapperExitCode -eq 0 -and

@@ -48,6 +48,7 @@ function Test-PilotDispatches {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][string[]]$ActualRoute,
+        [Parameter(Mandatory = $true)][string]$SessionRoot,
         [Parameter(Mandatory = $true)]
         [AllowEmptyCollection()]
         [System.Collections.Generic.List[string]]$Errors
@@ -128,12 +129,11 @@ function Test-PilotDispatches {
         if ($Dispatch.completion -cne 'task_complete' -or $Dispatch.exit_code -ne 0) {
             $Errors.Add("dispatch $Index did not complete successfully")
         }
-        if (
-            [string]::IsNullOrWhiteSpace([string]$Dispatch.source_rollout) -or
-            -not (Test-Path -LiteralPath ([string]$Dispatch.source_rollout) -PathType Leaf)
-        ) {
-            $Errors.Add("dispatch $Index source rollout is not persisted")
-        }
+        Test-PilotRolloutEvidence `
+            -Dispatch $Dispatch `
+            -Index $Index `
+            -SessionRoot $SessionRoot `
+            -Errors $Errors
         $Started = [DateTimeOffset]::MinValue
         $Completed = [DateTimeOffset]::MinValue
         $StartedValid = [DateTimeOffset]::TryParse([string]$Dispatch.started_at, [ref]$Started)
@@ -154,6 +154,7 @@ function Test-PilotRouteTelemetry {
         [Parameter(Mandatory = $true)][string]$DispatchPath,
         [Parameter(Mandatory = $true)][string[]]$ExpectedRoute,
         [Parameter(Mandatory = $true)][hashtable]$ExpectedArtifacts,
+        [Parameter(Mandatory = $true)][string]$SessionRoot,
         [Parameter(Mandatory = $true)][string]$DiagnosticsPath
     )
     $Errors = [System.Collections.Generic.List[string]]::new()
@@ -213,7 +214,11 @@ function Test-PilotRouteTelemetry {
                         $Errors.Add("route summary $Artifact path is invalid")
                     }
                 }
-                Test-PilotDispatches -Path $DispatchPath -ActualRoute $AllowedActual -Errors $Errors
+                Test-PilotDispatches `
+                    -Path $DispatchPath `
+                    -ActualRoute $AllowedActual `
+                    -SessionRoot $SessionRoot `
+                    -Errors $Errors
             }
         }
         catch {

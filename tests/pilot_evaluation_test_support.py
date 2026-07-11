@@ -15,12 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "Invoke-PilotEvaluation.ps1"
 RUNNER_HELPERS = (
     ROOT / "scripts" / "PilotEvaluation.Common.ps1",
+    ROOT / "scripts" / "PilotEvaluation.RolloutValidation.ps1",
     ROOT / "scripts" / "PilotEvaluation.RouteValidation.ps1",
     ROOT / "scripts" / "PilotEvaluation.Cases.ps1",
     ROOT / "scripts" / "PilotEvaluation.ProcessEvidence.ps1",
     ROOT / "scripts" / "PilotEvaluation.CommandEvidence.ps1",
     ROOT / "scripts" / "PilotEvaluation.CacheEvidence.ps1",
-    ROOT / "scripts" / "PilotEvaluation.Behavior.ps1",
+    ROOT / "scripts" / "pilot_static_cases.py",
+    ROOT / "scripts" / "pilot_static_validation.py",
 )
 WRAPPER_FILES = (
     ROOT / "scripts" / "CodexOrchestration.Common.ps1",
@@ -29,6 +31,7 @@ WRAPPER_FILES = (
     ROOT / "scripts" / "Invoke-CodexOrchestration.ps1",
 )
 REVIEWER_SCHEMA = ROOT / "schemas" / "reviewer-output.schema.json"
+ARTIFACT_FAULT_WRAPPER = ROOT / "tests" / "fixtures" / "pilot_artifact_fault_wrapper.ps1"
 STUB = ROOT / "tests" / "fixtures" / "codex_stub.py"
 PROMPT_DIR = ROOT / "tests" / "pilot-prompts"
 FIXTURE_DIR = ROOT / "tests" / "pilot-fixtures"
@@ -157,55 +160,7 @@ class PilotEvaluationTestCase(unittest.TestCase):
         wrapper = self.root / "scripts" / "Invoke-CodexOrchestration.ps1"
         real_wrapper = wrapper.with_name("Invoke-CodexOrchestration.Real.ps1")
         wrapper.rename(real_wrapper)
-        wrapper.write_text(
-            """[CmdletBinding()]
-param(
-    [Parameter(Mandatory = $true)][string]$Workspace,
-    [Parameter(Mandatory = $true)][string]$Route,
-    [Parameter(Mandatory = $true)][string]$TaskPrompt,
-    [Parameter(Mandatory = $true)][string]$OutputDirectory
-)
-$ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot 'Invoke-CodexOrchestration.Real.ps1') @PSBoundParameters | Out-Null
-$Fault = [Environment]::GetEnvironmentVariable('PILOT_STUB_ARTIFACT_FAULT', 'Process')
-if ([string]::IsNullOrWhiteSpace($Fault)) { return }
-$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$SummaryPath = Join-Path $OutputDirectory 'route-summary.json'
-$DispatchPath = Join-Path $OutputDirectory 'dispatches.jsonl'
-$Summary = Get-Content -Raw -Encoding UTF8 -LiteralPath $SummaryPath | ConvertFrom-Json
-$Dispatches = @(Get-Content -Encoding UTF8 -LiteralPath $DispatchPath | ForEach-Object { $_ | ConvertFrom-Json })
-switch ($Fault) {
-    'summary-missing-field' { $Summary.PSObject.Properties.Remove('base_route') }
-    'summary-wrong-type' { $Summary.success = 'true' }
-    'summary-wrong-base-route' { $Summary.base_route = @('runner') }
-    'summary-wrong-actual-route' { $Summary.actual_route = @('worker') }
-    'summary-recovery-mismatch' { $Summary.recovery_count = 1 }
-    'summary-wrong-artifact' { $Summary.final = Join-Path $OutputDirectory 'other-final.txt' }
-    'dispatch-missing-field' { $Dispatches[0].PSObject.Properties.Remove('model') }
-    'dispatch-wrong-type' { $Dispatches[0].exit_code = '0' }
-    'dispatch-wrong-role' { $Dispatches[0].requested_role = 'runner' }
-    'dispatch-wrong-order' { [array]::Reverse($Dispatches) }
-    'dispatch-wrong-count' { $Dispatches = @($Dispatches | Select-Object -First ($Dispatches.Count - 1)) }
-    'dispatch-wrong-tuple' { $Dispatches[0].model = 'wrong-model' }
-    'dispatch-duplicate-thread' { $Dispatches[1].thread_id = $Dispatches[0].thread_id }
-    'dispatch-invalid-timestamp' { $Dispatches[0].started_at = 'not-a-timestamp' }
-    'dispatch-overlap' {
-        $Dispatches[1].started_at = '2000-01-01T00:00:00Z'
-        $Dispatches[1].completed_at = '2000-01-01T00:00:01Z'
-    }
-    'dispatch-wrong-completion' { $Dispatches[0].completion = 'turn_aborted' }
-    'dispatch-wrong-exit' { $Dispatches[0].exit_code = 7 }
-    'dispatch-blank-rollout' { $Dispatches[0].source_rollout = '' }
-    'dispatch-missing-rollout' { $Dispatches[0].source_rollout = Join-Path $OutputDirectory 'missing.jsonl' }
-    default { throw "Unsupported artifact fault: $Fault" }
-}
-$SummaryJson = $Summary | ConvertTo-Json -Depth 8
-[System.IO.File]::WriteAllText($SummaryPath, $SummaryJson + [Environment]::NewLine, $Utf8NoBom)
-$DispatchJson = @($Dispatches | ForEach-Object { $_ | ConvertTo-Json -Depth 4 -Compress }) -join [Environment]::NewLine
-[System.IO.File]::WriteAllText($DispatchPath, $DispatchJson + [Environment]::NewLine, $Utf8NoBom)
-""",
-            encoding="utf-8",
-        )
+        shutil.copy2(ARTIFACT_FAULT_WRAPPER, wrapper)
         self.git("add", "scripts")
         self.git("commit", "--quiet", "-m", "fixture artifact faults")
 
@@ -213,6 +168,7 @@ $DispatchJson = @($Dispatches | ForEach-Object { $_ | ConvertTo-Json -Depth 4 -C
         self,
         *arguments: str,
         environment: dict[str, str] | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         command = (
             "powershell",
@@ -235,6 +191,7 @@ $DispatchJson = @($Dispatches | ForEach-Object { $_ | ConvertTo-Json -Depth 4 -C
             encoding="utf-8",
             errors="replace",
             env=process_environment,
+            timeout=timeout,
         )
 
     def result_dir(self, run_id: str) -> Path:
