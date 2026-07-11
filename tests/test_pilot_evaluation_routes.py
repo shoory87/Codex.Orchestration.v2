@@ -75,6 +75,11 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
                     environment={"PILOT_STUB_ARTIFACT_FAULT": fault},
                 )
 
+                if fault == "dispatch-reparse-rollout" and next(
+                    self.result_dir(run_id).glob("*/reparse-unsupported.txt"), None
+                ) is not None:
+                    self.skipTest("junction creation is unavailable on this platform")
+
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(self.read_rows(run_id)[0]["telemetry_validation_ok"], "False")
 
@@ -93,6 +98,9 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             "dispatch-rollout-started",
             "dispatch-rollout-completed",
             "dispatch-ephemeral",
+            "dispatch-oversized-line",
+            "dispatch-excessive-records",
+            "dispatch-reparse-rollout",
         )
         for index, fault in enumerate(faults):
             with self.subTest(fault=fault):
@@ -176,7 +184,10 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (7, "case-07-diagnosis-fabricated-json"),
             (7, "case-07-diagnosis-partial-sequence"),
             (7, "case-07-trivial-test"),
+            (7, "case-07-decoupled-constants"),
             (8, "case-08-trivial-test"),
+            (8, "case-08-fake-valueerror-call"),
+            (8, "case-08-decoupled-assertions"),
         )
         for index, (case, fault) in enumerate(faults):
             with self.subTest(case=case, fault=fault):

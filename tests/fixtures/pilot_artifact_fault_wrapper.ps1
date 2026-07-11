@@ -18,7 +18,7 @@ $RolloutFaults = @(
     'dispatch-malformed-rollout', 'dispatch-thread-mismatch', 'dispatch-session-id-mismatch',
     'dispatch-rollout-model', 'dispatch-rollout-effort', 'dispatch-rollout-sandbox',
     'dispatch-rollout-completion', 'dispatch-rollout-started', 'dispatch-rollout-completed',
-    'dispatch-ephemeral'
+    'dispatch-ephemeral', 'dispatch-oversized-line', 'dispatch-excessive-records'
 )
 switch ($Fault) {
     'summary-missing-field' { $Summary.PSObject.Properties.Remove('base_route') }
@@ -49,11 +49,41 @@ switch ($Fault) {
         $Dispatches[0].source_rollout = $OutsidePath
     }
     'dispatch-wrong-existing-rollout' { $Dispatches[0].source_rollout = $Dispatches[1].source_rollout }
+    'dispatch-reparse-rollout' {
+        $Outside = Join-Path $OutputDirectory 'reparse-target'
+        New-Item -ItemType Directory -Path $Outside | Out-Null
+        $Name = Split-Path -Leaf ([string]$Dispatches[0].source_rollout)
+        Copy-Item -LiteralPath $Dispatches[0].source_rollout -Destination (Join-Path $Outside $Name)
+        $Link = Join-Path (Split-Path -Parent ([string]$Dispatches[0].source_rollout)) 'reparse-link'
+        try {
+            New-Item -ItemType Junction -Path $Link -Target $Outside -ErrorAction Stop | Out-Null
+            $Dispatches[0].source_rollout = Join-Path $Link $Name
+        }
+        catch {
+            New-Item -ItemType File -Path (Join-Path $OutputDirectory 'reparse-unsupported.txt') | Out-Null
+        }
+    }
     default {
         if ($RolloutFaults -cnotcontains $Fault) { throw "Unsupported artifact fault: $Fault" }
         $RolloutPath = [string]$Dispatches[0].source_rollout
         if ($Fault -ceq 'dispatch-malformed-rollout') {
             [System.IO.File]::WriteAllText($RolloutPath, "{`n", $Utf8NoBom)
+            break
+        }
+        if ($Fault -ceq 'dispatch-oversized-line') {
+            $Huge = '{"timestamp":"' + [string]$Dispatches[0].completed_at +
+                '","type":"event_msg","payload":{"type":"note","text":"' +
+                ''.PadRight(1048577, 'X') + '"}}'
+            [System.IO.File]::AppendAllText($RolloutPath, $Huge + [Environment]::NewLine, $Utf8NoBom)
+            break
+        }
+        if ($Fault -ceq 'dispatch-excessive-records') {
+            $Rows = [System.Collections.Generic.List[string]]::new()
+            for ($Index = 0; $Index -lt 4097; $Index++) {
+                $Rows.Add('{"timestamp":"' + [string]$Dispatches[0].completed_at +
+                    '","type":"event_msg","payload":{"type":"note"}}')
+            }
+            [System.IO.File]::AppendAllLines($RolloutPath, $Rows, $Utf8NoBom)
             break
         }
         $Records = @(Get-Content -Encoding UTF8 -LiteralPath $RolloutPath | ForEach-Object { $_ | ConvertFrom-Json })

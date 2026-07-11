@@ -50,17 +50,73 @@ function Test-PilotStaticImplementation {
         [Parameter(Mandatory = $true)][int]$Case,
         [Parameter(Mandatory = $true)][string]$CasePath
     )
+    $Expected = switch ($Case) {
+        3 { @('greeting.py', 'test_greeting.py') }
+        4 { @('calculator.py', 'test_calculator.py') }
+        5 { @('inventory/models.py', 'inventory/service.py', 'test_inventory.py') }
+        6 { @('orders.py', 'test_orders.py') }
+        7 { @('cache.py', 'test_cache.py') }
+        8 { @('transfer.py', 'test_transfer.py') }
+        default { return $false }
+    }
     $PreviousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        & python (Join-Path $PSScriptRoot 'pilot_static_validation.py') ([string]$Case) $CasePath 2>&1 |
-            Out-Null
+        $Output = @(
+            & python (Join-Path $PSScriptRoot 'pilot_static_validation.py') ([string]$Case) $CasePath 2>&1
+        )
         $ExitCode = $LASTEXITCODE
     }
     finally {
         $ErrorActionPreference = $PreviousErrorActionPreference
     }
-    return $ExitCode -eq 0
+    if ($ExitCode -ne 0) {
+        return $false
+    }
+    try {
+        $Manifest = ($Output -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+    if (
+        $Manifest -isnot [pscustomobject] -or
+        -not (Test-PilotPropertySet -Value $Manifest -Expected @('files') -Exact) -or
+        $Manifest.files -isnot [System.Array] -or
+        $Manifest.files.Count -ne $Expected.Count
+    ) {
+        return $false
+    }
+    for ($Index = 0; $Index -lt $Expected.Count; $Index++) {
+        $Entry = $Manifest.files[$Index]
+        if (
+            $Entry -isnot [pscustomobject] -or
+            -not (Test-PilotPropertySet `
+                -Value $Entry `
+                -Expected @('relative', 'resolved', 'size', 'sha256') `
+                -Exact) -or
+            $Entry.relative -cne $Expected[$Index] -or
+            $Entry.resolved -isnot [string] -or
+            $Entry.size -isnot [int] -or
+            $Entry.sha256 -isnot [string]
+        ) {
+            return $false
+        }
+        $ExpectedPath = [System.IO.Path]::GetFullPath((Join-Path $CasePath $Expected[$Index]))
+        if ($Entry.resolved -cne $ExpectedPath) {
+            return $false
+        }
+        $Identity = Get-PilotLockedFileHash -Root $CasePath -Path $ExpectedPath -MaxBytes 65536
+        if (
+            $null -eq $Identity -or
+            $Identity.resolved -cne $Entry.resolved -or
+            $Identity.size -ne $Entry.size -or
+            $Identity.sha256 -cne $Entry.sha256
+        ) {
+            return $false
+        }
+    }
+    return $true
 }
 
 function Test-PilotCaseOne {

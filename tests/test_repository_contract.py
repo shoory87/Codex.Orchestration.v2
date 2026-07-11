@@ -81,6 +81,18 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("ast.parse", validator)
         self.assertNotIn("importlib", validator)
 
+    def test_rollout_reader_is_bounded_and_locking(self) -> None:
+        safe_io_path = ROOT.joinpath("scripts", "PilotEvaluation.SafeIO.ps1")
+
+        self.assertTrue(safe_io_path.is_file())
+        safe_io = safe_io_path.read_text(encoding="utf-8")
+        self.assertIn("[System.IO.FileShare]::None", safe_io)
+        self.assertIn("PilotMaxRolloutBytes", safe_io)
+        self.assertIn("PilotMaxLineBytes", safe_io)
+        self.assertIn("PilotMaxLineChars", safe_io)
+        self.assertIn("PilotMaxRecords", safe_io)
+        self.assertIn("ReparsePoint", safe_io)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "Invoke-PilotEvaluation.ps1"
 RUNNER_HELPERS = (
     ROOT / "scripts" / "PilotEvaluation.Common.ps1",
+    ROOT / "scripts" / "PilotEvaluation.SafeIO.ps1",
+    ROOT / "scripts" / "PilotEvaluation.RolloutIO.ps1",
     ROOT / "scripts" / "PilotEvaluation.RolloutValidation.ps1",
     ROOT / "scripts" / "PilotEvaluation.RouteValidation.ps1",
     ROOT / "scripts" / "PilotEvaluation.Cases.ps1",
@@ -22,6 +24,7 @@ RUNNER_HELPERS = (
     ROOT / "scripts" / "PilotEvaluation.CommandEvidence.ps1",
     ROOT / "scripts" / "PilotEvaluation.CacheEvidence.ps1",
     ROOT / "scripts" / "pilot_static_cases.py",
+    ROOT / "scripts" / "pilot_static_risk_cases.py",
     ROOT / "scripts" / "pilot_static_validation.py",
 )
 WRAPPER_FILES = (

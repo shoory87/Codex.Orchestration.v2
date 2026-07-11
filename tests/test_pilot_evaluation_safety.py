@@ -96,3 +96,31 @@ class PilotEvaluationSafetyTests(PilotEvaluationTestCase):
         self.assertEqual(row["case_validation_ok"], "False")
         workspace = Path(row["workspace"])
         self.assertTrue(workspace.joinpath("work", "case-03", "probe-created.txt").is_file())
+
+    def test_static_probe_in_place_content_swap_is_detected(self) -> None:
+        validator = self.root / "scripts" / "pilot_static_validation.py"
+        real_validator = validator.with_name("pilot_static_validation_real.py")
+        validator.rename(real_validator)
+        validator.write_text(
+            "import subprocess\nimport sys\nfrom pathlib import Path\n"
+            "result = subprocess.run([sys.executable, str(Path(__file__).with_name('pilot_static_validation_real.py')), *sys.argv[1:]], check=False, capture_output=True, text=True)\n"
+            "target = Path(sys.argv[2], 'greeting.py')\n"
+            "target.write_text(target.read_text(encoding='utf-8').replace('Hello, {name}!', 'Hello, Eve!'), encoding='utf-8')\n"
+            "print(result.stdout, end='')\nraise SystemExit(result.returncode)\n",
+            encoding="utf-8",
+        )
+        self.git("add", "scripts")
+        self.git("commit", "--quiet", "-m", "fixture swapping static probe")
+
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "3",
+            "-RunId",
+            "probe-content-swap",
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        row = self.read_rows("probe-content-swap")[0]
+        self.assertEqual(row["case_validation_ok"], "False")

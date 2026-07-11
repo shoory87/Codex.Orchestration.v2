@@ -52,12 +52,6 @@ def _constants(node: ast.AST) -> set[str | int | float | bool | None]:
     }
 
 
-def _balance_owner(node: ast.AST) -> str:
-    if not isinstance(node, ast.Subscript) or "balance" not in _constants(node.slice):
-        return ""
-    return _name(node.value)
-
-
 def _case_three(trees: tuple[ast.Module, ...]) -> bool:
     greet = _function(trees[0], "greet")
     if greet is None or len(greet.args.args) != 1:
@@ -156,87 +150,9 @@ def _case_six(trees: tuple[ast.Module, ...]) -> bool:
     )
 
 
-def _case_seven(trees: tuple[ast.Module, ...]) -> bool:
-    cache = _class(trees[0], "Cache")
-    update = _function(cache, "update") if cache else None
-    get = _function(cache, "get") if cache else None
-    if update is None or get is None or len(_test_methods(trees[1])) < 1:
-        return False
-    invalidates = any(
-        isinstance(call.func, ast.Attribute)
-        and call.func.attr in {"pop", "clear", "__delitem__"}
-        and isinstance(call.func.value, ast.Attribute)
-        and _name(call.func.value.value) == "self"
-        and call.func.value.attr in {"_cache", "cache"}
-        for call in ast.walk(update)
-        if isinstance(call, ast.Call)
-    )
-    updates_backing = any(
-        isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Subscript)
-        for node in ast.walk(update)
-    )
-    caches_read = any(
-        isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Subscript)
-        for node in ast.walk(get)
-    )
-    regression = {"old", "new"}.issubset(_constants(trees[1])) and bool(
-        _calls(trees[1], "assertEqual")
-    )
-    return invalidates and updates_backing and caches_read and regression
-
-
-def _case_eight(trees: tuple[ast.Module, ...]) -> bool:
-    transfer = _function(trees[0], "transfer")
-    if transfer is None:
-        return False
-    guards = tuple(
-        (index, node)
-        for index, node in enumerate(transfer.body)
-        if isinstance(node, ast.If) and _calls(node, "ValueError")
-    )
-    mutations = tuple(
-        (index, node)
-        for index, node in enumerate(transfer.body)
-        if isinstance(node, ast.AugAssign)
-    )
-    methods = {method.name: method for method in _test_methods(trees[1])}
-    required = {
-        "test_negative_amount",
-        "test_insufficient_funds",
-        "test_partial_update_is_atomic",
-        "test_conservation_of_total_balance",
-    }
-    guard_names = {_name(node) for _, guard in guards for node in ast.walk(guard.test)}
-    owners = {_balance_owner(mutation.target) for _, mutation in mutations}
-    operations = {type(mutation.op) for _, mutation in mutations}
-    assertions = all(
-        any(
-            _name(call.func).startswith("assert")
-            for call in ast.walk(method)
-            if isinstance(call, ast.Call)
-        )
-        for method in methods.values()
-    )
-    return (
-        len(guards) >= 2
-        and len(mutations) == 2
-        and max(index for index, _ in guards) < min(index for index, _ in mutations)
-        and {argument.arg for argument in transfer.args.args[:3]}.issubset(guard_names | owners)
-        and operations == {ast.Sub, ast.Add}
-        and required.issubset(methods)
-        and assertions
-        and bool(_calls(methods["test_negative_amount"], "assertRaises"))
-        and bool(_calls(methods["test_insufficient_funds"], "assertRaises"))
-        and bool(_calls(methods["test_partial_update_is_atomic"], "assertEqual"))
-        and bool(_calls(methods["test_conservation_of_total_balance"], "assertEqual"))
-    )
-
-
 VALIDATORS: Final[dict[int, Callable[[tuple[ast.Module, ...]], bool]]] = {
     3: _case_three,
     4: _case_four,
     5: _case_five,
     6: _case_six,
-    7: _case_seven,
-    8: _case_eight,
 }

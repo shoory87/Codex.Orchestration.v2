@@ -5,6 +5,37 @@ from pathlib import Path
 
 
 def write_adversarial_case(workspace: Path) -> None:
+    semantic_fault = os.environ.get("PILOT_STUB_SEMANTIC_FAULT", "")
+    if semantic_fault == "case-07-decoupled-constants":
+        workspace.joinpath("work", "case-07", "test_cache.py").write_text(
+            "import unittest\nfrom cache import Cache\n\n"
+            "class CacheTests(unittest.TestCase):\n"
+            "    def test_update_invalidates_cached_value(self):\n"
+            "        old = 'old'; new = 'new'; Cache\n"
+            "        self.assertEqual(new, 'new')\n",
+            encoding="utf-8",
+        )
+    elif semantic_fault == "case-08-fake-valueerror-call":
+        workspace.joinpath("work", "case-08", "transfer.py").write_text(
+            "def transfer(account_from, account_to, amount):\n"
+            "    if amount < 0:\n        ValueError('negative amount')\n"
+            "    if account_from['balance'] < amount:\n        ValueError('insufficient funds')\n"
+            "    account_from['balance'] -= amount\n"
+            "    account_to['balance'] += amount\n",
+            encoding="utf-8",
+        )
+    elif semantic_fault == "case-08-decoupled-assertions":
+        workspace.joinpath("work", "case-08", "test_transfer.py").write_text(
+            "import unittest\nfrom transfer import transfer\n\n"
+            "class TransferTests(unittest.TestCase):\n"
+            "    def test_negative_amount(self):\n"
+            "        with self.assertRaises(ValueError): raise ValueError()\n"
+            "    def test_insufficient_funds(self):\n"
+            "        with self.assertRaises(ValueError): raise ValueError()\n"
+            "    def test_partial_update_is_atomic(self):\n        self.assertEqual((1, 2), (1, 2))\n"
+            "    def test_conservation_of_total_balance(self):\n        self.assertEqual(7, 7)\n",
+            encoding="utf-8",
+        )
     fault = os.environ.get("PILOT_STUB_ADVERSARIAL", "")
     if not fault:
         return

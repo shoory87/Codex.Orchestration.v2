@@ -13,6 +13,8 @@ $PromptDir = Join-Path $Root 'tests\pilot-prompts'
 $FixtureDir = Join-Path $Root 'tests\pilot-fixtures'
 $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.SafeIO.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutIO.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RouteValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Cases.ps1')
