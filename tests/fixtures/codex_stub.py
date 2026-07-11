@@ -18,6 +18,7 @@ from codex_stub_support import (
     option_value,
     reasoning_effort,
     reviewer_response,
+    role_response,
     write_role_capture,
     write_top_level_rollout,
 )
@@ -109,11 +110,23 @@ def main() -> int:
     final_path = Path(option_value(arguments, "--output-last-message"))
     final_path.parent.mkdir(parents=True, exist_ok=True)
     is_role_session = "--ignore-user-config" in arguments
+    role = ""
+    if is_role_session:
+        effort = reasoning_effort(arguments)
+        role = next(
+            name
+            for name, (model, configured_effort, sandbox) in MODEL_BY_ROLE.items()
+            if model == option_value(arguments, "--model")
+            and configured_effort == effort
+            and sandbox == option_value(arguments, "--sandbox")
+        )
     if os.environ.get("PILOT_STUB_OMIT_FINAL") != "1":
         if os.environ.get("PILOT_STUB_EMPTY_FINAL") == "1":
             final_response = "   \n"
         elif is_role_session and "--output-schema" in arguments:
             final_response = reviewer_response() + "\n"
+        elif is_role_session:
+            final_response = role_response(role) + "\n"
         else:
             final_response = "STUB_OK\n"
         final_path.write_text(final_response, encoding="utf-8")

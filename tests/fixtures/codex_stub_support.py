@@ -57,6 +57,8 @@ def write_role_capture(arguments: list[str], final_path: Path) -> None:
 
 
 def reviewer_response() -> str:
+    if os.environ.get("PILOT_STUB_INVALID_REVIEWER_JSON") == "1":
+        return '{"verdict":"approved","summary":"missing findings"}'
     configured = os.environ.get("PILOT_STUB_REVIEWER_VERDICTS", "approved")
     verdicts = tuple(value.strip() for value in configured.split(",") if value.strip())
     state_path = Path(os.environ["CODEX_HOME"]) / "reviewer-verdict-index.txt"
@@ -69,6 +71,13 @@ def reviewer_response() -> str:
         "findings": ["Apply the requested correction."] if verdict == "changes_required" else [],
     }
     return json.dumps(response, ensure_ascii=False)
+
+
+def role_response(role: str) -> str:
+    state_path = Path(os.environ["CODEX_HOME"]) / f"{role}-invocation-index.txt"
+    index = int(state_path.read_text(encoding="utf-8")) if state_path.is_file() else 0
+    state_path.write_text(str(index + 1), encoding="utf-8")
+    return f"{role.upper()}_STUB_OK_{index + 1}"
 
 
 def _write_rollout(

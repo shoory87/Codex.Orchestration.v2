@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TypedDict
@@ -10,6 +11,8 @@ from tests.pilot_evaluation_test_support import PilotEvaluationTestCase, ROOT
 
 
 ROLE_SESSION_HELPER = ROOT / "scripts" / "CodexOrchestration.Session.ps1"
+ROUTE_CONTROLLER = ROOT / "scripts" / "Invoke-CodexOrchestration.ps1"
+REVIEWER_SCHEMA = ROOT / "schemas" / "reviewer-output.schema.json"
 
 
 class CapturedArguments(TypedDict):
@@ -25,6 +28,13 @@ class CapturedArguments(TypedDict):
 
 
 class WrapperTestCase(PilotEvaluationTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        if REVIEWER_SCHEMA.is_file():
+            schema_dir = self.root / "schemas"
+            schema_dir.mkdir()
+            shutil.copy2(REVIEWER_SCHEMA, schema_dir / REVIEWER_SCHEMA.name)
+
     def run_role_session(
         self,
         role: str = "runner",
@@ -131,3 +141,42 @@ foreach ($Name in $ProtectedNames) {
         environment = json.loads(output.joinpath("captured-environment.json").read_text(encoding="utf-8"))
         arguments["environment"] = environment
         return arguments
+
+    def run_route(
+        self,
+        route: tuple[str, ...],
+        *,
+        task_prompt: str = "Complete the requested task.",
+        output_directory: Path | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        output = output_directory or self.root / "work" / "route-output"
+        command = (
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ROUTE_CONTROLLER),
+            "-Workspace",
+            str(self.root),
+            "-Route",
+            ",".join(route),
+            "-TaskPrompt",
+            task_prompt,
+            "-OutputDirectory",
+            str(output),
+        )
+        process_environment = os.environ.copy()
+        process_environment["PATH"] = str(self.bin_dir) + os.pathsep + process_environment["PATH"]
+        process_environment["CODEX_HOME"] = str(self.codex_home)
+        if environment is not None:
+            process_environment.update(environment)
+        return subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=process_environment,
+        )
