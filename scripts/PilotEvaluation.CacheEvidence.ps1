@@ -29,23 +29,31 @@ function Test-PilotCacheStateOutput {
 
 function Get-PilotCapturedCacheProbeParts {
     param([Parameter(Mandatory = $true)][string]$Command)
-    $Prefix = 'powershell.exe -NoProfile -Command "& '''
-    $Separator = ''' -c \"'
-    $Suffix = '\""'
-    if (-not $Command.StartsWith($Prefix) -or -not $Command.EndsWith($Suffix)) {
+    $Pattern = '^(?:"(?<shell>[^"`]+)"|(?<shell>\S+))' +
+        '(?<flags>(?: -[A-Za-z]+)*) -Command "& ''(?<python>[^''`]+)'' -c ' +
+        '\\"(?<code>[^"\\`]+)\\""$'
+    $Match = [regex]::Match($Command, $Pattern)
+    if (-not $Match.Success) {
         return @()
     }
-    $Body = $Command.Substring($Prefix.Length, $Command.Length - $Prefix.Length - $Suffix.Length)
-    $SeparatorIndex = $Body.IndexOf($Separator)
-    if ($SeparatorIndex -le 0 -or $SeparatorIndex -ne $Body.LastIndexOf($Separator)) {
+    $Shell = $Match.Groups['shell'].Value.Replace('\', '/')
+    if ($Shell -notmatch '(?i)(^|/)(?:powershell|pwsh)\.exe$') {
         return @()
     }
-    $Python = $Body.Substring(0, $SeparatorIndex)
-    $Code = $Body.Substring($SeparatorIndex + $Separator.Length)
+    $Flags = @(
+        $Match.Groups['flags'].Value.Trim() -split '\s+' |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+    if (
+        @($Flags | Where-Object { $_ -cnotin @('-NoProfile', '-NonInteractive') }).Count -ne 0 -or
+        @($Flags | Select-Object -Unique).Count -ne $Flags.Count
+    ) {
+        return @()
+    }
     return @(
-        $Python.Replace('\', '/').ToLowerInvariant(),
+        $Match.Groups['python'].Value.Replace('\', '/').ToLowerInvariant(),
         '-c',
-        $Code.ToLowerInvariant()
+        $Match.Groups['code'].Value.ToLowerInvariant()
     )
 }
 
@@ -53,7 +61,10 @@ function Test-PilotCacheProbeCommand {
     param([Parameter(Mandatory = $true)][string]$Command)
     $Parts = @(Get-PilotCapturedCacheProbeParts -Command $Command)
     if ($Parts.Count -eq 0) {
-        if ($Command -match '(?i)^\s*(?:&\s+)?(?:[^\s]+[\\/])?(?:powershell|pwsh)(?:\.exe)?\b') {
+        if (
+            $Command.TrimStart() -match
+                '(?i)^(?:"[^"`]*(?:powershell|pwsh)\.exe"|(?:\S+[\\/])?(?:powershell|pwsh)(?:\.exe)?)(?:\s|$)'
+        ) {
             return $false
         }
         $Parts = @(Get-PilotStrictCommandParts -Command $Command)

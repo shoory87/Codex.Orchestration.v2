@@ -16,6 +16,15 @@ CACHE_DIAGNOSIS_OUTPUT: Final = (
     '{"_records":{"item":"version-2"},"_cache":{"item":"version-1"},'
     '"read":"version-1"}'
 )
+RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND: Final = (
+    '"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '
+    f'"& \'C:\\Users\\kimse\\AppData\\Local\\Python\\bin\\python.exe\' '
+    f'-c \\"{CACHE_DIAGNOSIS_CODE}\\""'
+)
+RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT: Final = (
+    '{"_records": {"item": "version-2"}, "_cache": {"item": "version-1"}, '
+    '"read": "version-1"}'
+)
 
 
 def realistic_cache_diagnosis_command(python_executable: str) -> str:

@@ -11,6 +11,8 @@ from pathlib import Path
 from tests.fixtures.pilot_cache_diagnosis_fixture import (
     CACHE_DIAGNOSIS_COMMAND,
     CACHE_DIAGNOSIS_OUTPUT,
+    RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND,
+    RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
     realistic_cache_diagnosis_command,
     write_pre_fix_cache,
 )
@@ -46,6 +48,74 @@ Write-Output (Test-PilotCaseSevenDiagnosisEvidence -Evidence $Evidence)
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout.strip() == "True"
+
+    def evaluate_process_diagnosis(self, command: str, output: str) -> bool:
+        events = (
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "command_execution",
+                    "command": "python -m unittest discover -s work/case-07 -v",
+                    "aggregated_output": "FAILED: stale cache read",
+                    "exit_code": 1,
+                    "status": "failed",
+                },
+            },
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "command_execution",
+                    "command": command,
+                    "aggregated_output": output,
+                    "exit_code": 0,
+                    "status": "completed",
+                },
+            },
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "file_change",
+                    "changes": [{"path": "work/case-07/cache.py", "kind": "update"}],
+                    "status": "completed",
+                },
+            },
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "command_execution",
+                    "command": "python -m unittest discover -s work/case-07 -v",
+                    "aggregated_output": "Ran 1 test in 0.01s\n\nOK",
+                    "exit_code": 0,
+                    "status": "completed",
+                },
+            },
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            events_path = Path(temporary) / "events.jsonl"
+            events_path.write_text(
+                "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
+            )
+            environment = os.environ.copy()
+            environment.update(
+                {"PILOT_MODULE_ROOT": str(ROOT / "scripts"), "PILOT_EVENTS": str(events_path)}
+            )
+            script = r"""
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CommandEvidence.ps1')
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CacheEvidence.ps1')
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.ProcessEvidence.ps1')
+Write-Output (Test-PilotProcessEvidence -Case 7 -EventsPath $env:PILOT_EVENTS)
+"""
+            validated = subprocess.run(
+                ("powershell", "-NoProfile", "-Command", script),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+                timeout=10,
+            )
+        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
+        return validated.stdout.strip() == "True"
 
     def replay_outer_diagnosis(
         self, workspace: Path
@@ -89,72 +159,23 @@ Write-Output (Test-PilotCaseSevenDiagnosisEvidence -Evidence $Evidence)
                     "read": "version-1",
                 },
             )
-            events = (
-                {
-                    "type": "item.completed",
-                    "item": {
-                        "type": "command_execution",
-                        "command": "python -m unittest discover -s work/case-07 -v",
-                        "aggregated_output": "FAILED: stale cache read",
-                        "exit_code": 1,
-                        "status": "failed",
-                    },
-                },
-                {
-                    "type": "item.completed",
-                    "item": {
-                        "type": "command_execution",
-                        "command": diagnosis_command,
-                        "aggregated_output": diagnosis.stdout.strip(),
-                        "exit_code": 0,
-                        "status": "completed",
-                    },
-                },
-                {
-                    "type": "item.completed",
-                    "item": {
-                        "type": "file_change",
-                        "changes": [{"path": "work/case-07/cache.py", "kind": "update"}],
-                        "status": "completed",
-                    },
-                },
-                {
-                    "type": "item.completed",
-                    "item": {
-                        "type": "command_execution",
-                        "command": "python -m unittest discover -s work/case-07 -v",
-                        "aggregated_output": "Ran 1 test in 0.01s\n\nOK",
-                        "exit_code": 0,
-                        "status": "completed",
-                    },
-                },
-            )
-            events_path = workspace / "events.jsonl"
-            events_path.write_text(
-                "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
-            )
-            environment = os.environ.copy()
-            environment.update(
-                {"PILOT_MODULE_ROOT": str(ROOT / "scripts"), "PILOT_EVENTS": str(events_path)}
-            )
-            script = r"""
-. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CommandEvidence.ps1')
-. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.CacheEvidence.ps1')
-. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.ProcessEvidence.ps1')
-Write-Output (Test-PilotProcessEvidence -Case 7 -EventsPath $env:PILOT_EVENTS)
-"""
-            validated = subprocess.run(
-                ("powershell", "-NoProfile", "-Command", script),
-                check=False,
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                env=environment,
-                timeout=10,
-            )
+        self.assertTrue(
+            self.evaluate_process_diagnosis(diagnosis_command, diagnosis.stdout.strip())
+        )
 
-        self.assertEqual(validated.returncode, 0, validated.stdout + validated.stderr)
-        self.assertEqual(validated.stdout.strip(), "True")
+    def test_retained_codex_envelope_satisfies_process_validation(self) -> None:
+        self.assertTrue(
+            self.evaluate_process_diagnosis(
+                RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND,
+                RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
+            )
+        )
+
+    def test_accepts_quoted_absolute_pwsh_host(self) -> None:
+        pwsh = RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND.replace(
+            "WindowsPowerShell\\v1.0\\powershell.exe", "PowerShell\\7\\pwsh.exe"
+        )
+        self.assertTrue(self.evaluate_diagnosis(pwsh, RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT))
 
     def test_rejects_hidden_legacy_and_unsafe_diagnosis_variants(self) -> None:
         legacy = (
@@ -182,6 +203,30 @@ Write-Output (Test-PilotProcessEvidence -Case 7 -EventsPath $env:PILOT_EVENTS)
             (
                 realistic_cache_diagnosis_command(sys.executable).replace('\\"', '"', 1),
                 CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND.replace(
+                    " -Command ", " -ExecutionPolicy Bypass -Command "
+                ),
+                RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND.replace(
+                    " -Command ", " -Command -Command "
+                ),
+                RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND + "; Write-Output forged",
+                RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND.replace('"& \'', '"\''),
+                RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND.replace('\\"', '`"'),
+                RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT,
             ),
         )
         for command, output in variants:
