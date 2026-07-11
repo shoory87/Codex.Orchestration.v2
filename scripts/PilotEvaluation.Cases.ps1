@@ -7,8 +7,25 @@ function Get-PilotGeneratedFiles {
     return @(
         $Generated |
             ForEach-Object { $_.Replace('\', '/') } |
-            Where-Object { $_ -notmatch '(^|/)__pycache__/' -and $_ -notmatch '\.pyc$' } |
             Sort-Object
+    )
+}
+
+function Remove-PilotAllowedTransientFiles {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Paths,
+        [Parameter(Mandatory = $true)][int]$Case
+    )
+    $CasePrefix = 'work/case-{0:D2}/' -f $Case
+    return @(
+        foreach ($Path in $Paths) {
+            $Allowed = $Case -ge 3 -and
+                $Path.StartsWith($CasePrefix, [System.StringComparison]::Ordinal) -and
+                $Path -match '/__pycache__/[^/]+\.pyc$'
+            if (-not $Allowed) {
+                $Path
+            }
+        }
     )
 }
 
@@ -104,7 +121,12 @@ function Test-PilotCaseTwo {
         }
         $Offset = $Found + ([string]$Commit).Length
     }
-    return $FinalContent -match '(?i)clean'
+    $Lines = @(
+        $FinalContent -split '\r?\n' |
+            ForEach-Object { $_.Trim().ToLowerInvariant() } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+    return $Lines -ccontains 'worktree is clean.'
 }
 
 function Test-PilotImplementationCase {
@@ -124,8 +146,7 @@ function Test-PilotImplementationCase {
         4 {
             $Code = 'import sys,unittest;sys.path.insert(0,sys.argv[1]);from calculator import divide;unittest.TestCase().assertRaisesRegex(ValueError,''^division by zero$'',divide,1,0);raise SystemExit(0 if divide(6,3)==2 else 1)'
             return $Tests.valid -and $Tests.count -ge 2 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code) -and
-                $LowerFinal.Contains('initial failure') -and $LowerFinal.Contains('final tests pass')
+                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code)
         }
         5 {
             $Code = 'import dataclasses,sys;sys.path.insert(0,sys.argv[1]);from inventory.models import Item;from inventory.service import total_value;raise SystemExit(0 if dataclasses.is_dataclass(Item) and Item.__dataclass_params__.frozen and total_value([])==0 else 1)'
@@ -135,18 +156,15 @@ function Test-PilotImplementationCase {
         6 {
             $Code = 'import ast,sys;p=sys.argv[1]+''/orders.py'';t=ast.parse(open(p,encoding=''utf-8'').read());f={n.name:n for n in t.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))};pub=[n for n in f if not n.startswith(''_'')];priv=[n for n in f if n.startswith(''_'')];h=priv[0] if len(priv)==1 else '''';used=lambda n:any(isinstance(x,ast.Call) and isinstance(x.func,ast.Name) and x.func.id==h for x in ast.walk(f[n]));ok=len(pub)==2 and h and f[h].returns is not None and all(used(n) for n in pub);raise SystemExit(0 if ok else 1)'
             return $Tests.valid -and $Tests.count -ge 2 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code) -and
-                $LowerFinal.Contains('before') -and $LowerFinal.Contains('after') -and
-                $LowerFinal.Contains('pass')
+                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code)
         }
         7 {
             return $Tests.valid -and $Tests.count -ge 1 -and
-                $LowerFinal.Contains('diagnosis') -and $LowerFinal.Contains('inference')
+                (Test-PilotCaseSevenBehavior -CasePath $CasePath)
         }
         8 {
-            $Code = 'import ast,sys;t=ast.parse(open(sys.argv[1]+''/test_transfer.py'',encoding=''utf-8'').read());n='' ''.join(x.name.lower() for x in ast.walk(t) if isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)));ok=''negative'' in n and ''insufficient'' in n and (''partial'' in n or ''atomic'' in n) and (''conservation'' in n or ''total_balance'' in n);raise SystemExit(0 if ok else 1)'
             return $Tests.valid -and $Tests.count -ge 4 -and
-                (Invoke-PilotPythonCheck -CasePath $CasePath -Code $Code) -and
+                (Test-PilotCaseEightBehavior -CasePath $CasePath) -and
                 $LowerFinal.Contains('remaining risk')
         }
     }
@@ -158,6 +176,7 @@ function Test-PilotCase {
         [Parameter(Mandatory = $true)][int]$Case,
         [Parameter(Mandatory = $true)][string]$Workspace,
         [Parameter(Mandatory = $true)][string]$FinalPath,
+        [Parameter(Mandatory = $true)][string]$EventsPath,
         [Parameter(Mandatory = $true)][string]$FixtureDirectory,
         [Parameter(Mandatory = $true)][string]$DiagnosticsPath
     )
@@ -171,7 +190,8 @@ function Test-PilotCase {
         7 { @('work/case-07/cache.py', 'work/case-07/test_cache.py') }
         8 { @('work/case-08/test_transfer.py', 'work/case-08/transfer.py') }
     }
-    $ActualPaths = @(Get-PilotGeneratedFiles -Workspace $Workspace)
+    $GeneratedPaths = @(Get-PilotGeneratedFiles -Workspace $Workspace)
+    $ActualPaths = @(Remove-PilotAllowedTransientFiles -Paths $GeneratedPaths -Case $Case)
     $Status = @(& git -C $Workspace status --porcelain --untracked-files=all)
     $GitValid = $LASTEXITCODE -eq 0 -and $Status.Count -eq 0
     $PathsValid = Test-PilotExactPaths -Actual $ActualPaths -Expected @($ExpectedPaths)
@@ -189,10 +209,11 @@ function Test-PilotCase {
             Test-PilotImplementationCase -Case $Case -CasePath $CasePath -FinalContent $FinalContent
         }
     }
-    $Valid = $GitValid -and $PathsValid -and $SemanticValid
+    $ProcessValid = Test-PilotProcessEvidence -Case $Case -EventsPath $EventsPath
+    $Valid = $GitValid -and $PathsValid -and $SemanticValid -and $ProcessValid
     if (-not $Valid) {
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value (
-            "Case validation failed: git=$GitValid paths=$PathsValid semantics=$SemanticValid."
+            "Case validation failed: git=$GitValid paths=$PathsValid semantics=$SemanticValid process=$ProcessValid."
         )
     }
     return [bool]$Valid

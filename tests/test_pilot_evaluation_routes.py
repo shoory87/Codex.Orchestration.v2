@@ -101,20 +101,41 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.read_rows("missing-final")[0]["final_validation_ok"], "False")
 
+    def test_allows_python_cache_only_inside_expected_case_directory(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "3",
+            "-RunId",
+            "local-pycache",
+            environment={"PILOT_STUB_SEMANTIC_FAULT": "case-03-local-pycache"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.read_rows("local-pycache")[0]["case_validation_ok"], "True")
+
     def test_valid_artifacts_fail_when_case_semantics_are_wrong(self) -> None:
-        faults = {
-            1: "case-01-output",
-            2: "case-02-output",
-            3: "case-03-outside-write",
-            4: "case-04-no-red-evidence",
-            5: "case-05-test-count",
-            6: "case-06-duplication",
-            7: "case-07-no-diagnosis",
-            8: "case-08-risk-coverage",
-        }
-        for case, fault in faults.items():
+        faults = (
+            (1, "case-01-output"),
+            (2, "case-02-output"),
+            (2, "case-02-not-clean"),
+            (3, "case-03-outside-write"),
+            (3, "case-03-pycache-outside"),
+            (4, "case-04-events-omitted"),
+            (4, "case-04-events-reordered"),
+            (5, "case-05-test-count"),
+            (6, "case-06-duplication"),
+            (6, "case-06-events-omitted"),
+            (6, "case-06-events-reordered"),
+            (7, "case-07-events-omitted"),
+            (7, "case-07-events-reordered"),
+            (7, "case-07-trivial-test"),
+            (8, "case-08-trivial-test"),
+        )
+        for index, (case, fault) in enumerate(faults):
             with self.subTest(case=case, fault=fault):
-                run_id = f"semantic-{case:02d}"
+                run_id = f"semantic-{index:02d}-{case:02d}"
                 mode = "orchestrated" if case in (1, 3) else "baseline"
 
                 result = self.run_runner(

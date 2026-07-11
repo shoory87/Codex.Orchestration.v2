@@ -15,6 +15,8 @@ $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RouteValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Cases.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.ProcessEvidence.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.Behavior.ps1')
 
 function Get-OrchestratedRoute {
     param([int]$Case)
@@ -133,6 +135,7 @@ foreach ($CurrentMode in $Modes) {
             -Case $Case `
             -Workspace $Workspace `
             -FinalPath $FinalPath `
+            -EventsPath $EventsPath `
             -FixtureDirectory $FixtureDir `
             -DiagnosticsPath $DiagnosticsPath
         $RowFailed = $ExitCode -ne 0 -or -not $EventResult.valid -or -not $FinalValid -or

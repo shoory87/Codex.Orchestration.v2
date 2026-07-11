@@ -29,6 +29,7 @@ from pilot_case_stub import (
     requested_case_roles,
     write_case_workspace,
 )
+from pilot_event_stub import case_process_events
 
 
 MODEL_BY_ROLE = {
@@ -166,6 +167,8 @@ def main() -> int:
         if os.environ.get("PILOT_STUB_OMIT_THREAD_ID") != "1":
             thread_event["thread_id"] = parent_id
         print(json.dumps(thread_event))
+        for event in case_process_events(prompt, is_role_session=is_role_session, role=role):
+            print(json.dumps(event))
         print(json.dumps({"type": "turn.completed"}))
 
     if is_role_session:

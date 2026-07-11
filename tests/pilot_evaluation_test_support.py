@@ -17,6 +17,8 @@ RUNNER_HELPERS = (
     ROOT / "scripts" / "PilotEvaluation.Common.ps1",
     ROOT / "scripts" / "PilotEvaluation.RouteValidation.ps1",
     ROOT / "scripts" / "PilotEvaluation.Cases.ps1",
+    ROOT / "scripts" / "PilotEvaluation.ProcessEvidence.ps1",
+    ROOT / "scripts" / "PilotEvaluation.Behavior.ps1",
 )
 WRAPPER_FILES = (
     ROOT / "scripts" / "CodexOrchestration.Common.ps1",

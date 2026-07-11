@@ -51,6 +51,10 @@ def write_case_workspace(prompt: str, workspace: Path) -> None:
         )
         if fault == "case-03-outside-write":
             _write(workspace / "bin" / "outside.txt", "unexpected\n")
+        if fault == "case-03-pycache-outside":
+            _write(workspace / "bin" / "__pycache__" / "outside.txt", "unexpected\n")
+        if fault == "case-03-local-pycache":
+            _write(case / "__pycache__" / "greeting.cpython-test.pyc", "transient\n")
     elif number == 4:
         case = workspace / "work" / "case-04"
         _write(
@@ -123,36 +127,61 @@ def write_case_workspace(prompt: str, workspace: Path) -> None:
         )
     elif number == 7:
         case = workspace / "work" / "case-07"
+        invalidation = "" if fault == "case-07-trivial-test" else "        self._cache.pop(key, None)\n"
         _write(
             case / "cache.py",
             "class Cache:\n"
             "    def __init__(self):\n        self._values = {}\n        self._cache = {}\n"
             "    def update(self, key, value):\n"
-            "        self._values[key] = value\n        self._cache.pop(key, None)\n"
+            "        self._values[key] = value\n" + invalidation +
             "    def get(self, key):\n"
             "        if key not in self._cache:\n            self._cache[key] = self._values[key]\n"
             "        return self._cache[key]\n",
+        )
+        cache_test = (
+            "    def test_placeholder(self):\n        self.assertTrue(True)\n"
+            if fault == "case-07-trivial-test"
+            else "    def test_update_invalidates_cached_value(self):\n"
+            "        cache = Cache(); cache.update('k', 'old'); cache.get('k')\n"
+            "        cache.update('k', 'new')\n        self.assertEqual(cache.get('k'), 'new')\n"
         )
         _write(
             case / "test_cache.py",
             "import unittest\nfrom cache import Cache\n\n"
             "class CacheTests(unittest.TestCase):\n"
-            "    def test_update_invalidates_cached_value(self):\n"
-            "        cache = Cache(); cache.update('k', 'old'); cache.get('k')\n"
-            "        cache.update('k', 'new')\n        self.assertEqual(cache.get('k'), 'new')\n",
+            + cache_test,
         )
     elif number == 8:
         case = workspace / "work" / "case-08"
-        _write(
-            case / "transfer.py",
-            "def transfer(account_from: dict[str, int], account_to: dict[str, int], amount: int) -> None:\n"
+        transfer_source = (
+            "def transfer(account_from, account_to, amount):\n"
+            "    account_from['balance'] -= amount\n    account_to['balance'] += amount\n"
+            if fault == "case-08-trivial-test"
+            else "def transfer(account_from: dict[str, int], account_to: dict[str, int], amount: int) -> None:\n"
             "    if amount < 0:\n        raise ValueError('negative amount')\n"
             "    if account_from['balance'] < amount:\n        raise ValueError('insufficient funds')\n"
-            "    account_from['balance'] -= amount\n    account_to['balance'] += amount\n",
+            "    account_from['balance'] -= amount\n    account_to['balance'] += amount\n"
+        )
+        _write(
+            case / "transfer.py",
+            transfer_source,
         )
         conservation_name = (
             "test_balances" if fault == "case-08-risk-coverage" else "test_conservation_of_total_balance"
         )
+        if fault == "case-08-trivial-test":
+            trivial_tests = "".join(
+                f"    def {name}(self):\n        self.assertTrue(True)\n"
+                for name in (
+                    "test_negative_amount", "test_insufficient_funds",
+                    "test_partial_update_is_atomic", "test_conservation_of_total_balance",
+                )
+            )
+            _write(
+                case / "test_transfer.py",
+                "import unittest\n\nclass TransferTests(unittest.TestCase):\n" + trivial_tests,
+            )
+            return
         _write(
             case / "test_transfer.py",
             "import unittest\nfrom transfer import transfer\n\n"
@@ -205,7 +234,8 @@ def case_final_response(prompt: str, workspace: Path) -> str:
             capture_output=True,
             text=True,
         ).stdout.strip()
-        return f"Chronological commits:\n{history}\nWorktree is clean."
+        state = "Worktree is not clean." if fault == "case-02-not-clean" else "Worktree is clean."
+        return f"Chronological commits:\n{history}\n{state}"
     if number == 4:
         return (
             "Final tests pass."
