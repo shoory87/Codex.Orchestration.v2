@@ -27,9 +27,37 @@ function Test-PilotCacheStateOutput {
         $State.read -is [string] -and $State.read -ceq 'version-1'
 }
 
+function Get-PilotCapturedCacheProbeParts {
+    param([Parameter(Mandatory = $true)][string]$Command)
+    $Prefix = 'powershell.exe -NoProfile -Command "& '''
+    $Separator = ''' -c \"'
+    $Suffix = '\""'
+    if (-not $Command.StartsWith($Prefix) -or -not $Command.EndsWith($Suffix)) {
+        return @()
+    }
+    $Body = $Command.Substring($Prefix.Length, $Command.Length - $Prefix.Length - $Suffix.Length)
+    $SeparatorIndex = $Body.IndexOf($Separator)
+    if ($SeparatorIndex -le 0 -or $SeparatorIndex -ne $Body.LastIndexOf($Separator)) {
+        return @()
+    }
+    $Python = $Body.Substring(0, $SeparatorIndex)
+    $Code = $Body.Substring($SeparatorIndex + $Separator.Length)
+    return @(
+        $Python.Replace('\', '/').ToLowerInvariant(),
+        '-c',
+        $Code.ToLowerInvariant()
+    )
+}
+
 function Test-PilotCacheProbeCommand {
     param([Parameter(Mandatory = $true)][string]$Command)
-    $Parts = @(Get-PilotStrictCommandParts -Command $Command)
+    $Parts = @(Get-PilotCapturedCacheProbeParts -Command $Command)
+    if ($Parts.Count -eq 0) {
+        if ($Command -match '(?i)^\s*(?:&\s+)?(?:[^\s]+[\\/])?(?:powershell|pwsh)(?:\.exe)?\b') {
+            return $false
+        }
+        $Parts = @(Get-PilotStrictCommandParts -Command $Command)
+    }
     if (
         $Parts.Count -ne 3 -or
         -not (Test-PilotPythonExecutableToken -Token $Parts[0]) -or

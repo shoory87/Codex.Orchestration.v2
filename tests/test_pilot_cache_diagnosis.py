@@ -47,19 +47,38 @@ Write-Output (Test-PilotCaseSevenDiagnosisEvidence -Evidence $Evidence)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout.strip() == "True"
 
+    def replay_outer_diagnosis(
+        self, workspace: Path
+    ) -> tuple[str, subprocess.CompletedProcess[str]]:
+        command = realistic_cache_diagnosis_command(sys.executable)
+        completed = subprocess.run(
+            command,
+            cwd=workspace,
+            shell=False,
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        return command, completed
+
+    def test_replays_executable_outer_diagnosis_command(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            write_pre_fix_cache(workspace)
+
+            command, completed = self.replay_outer_diagnosis(workspace)
+
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(json.loads(completed.stdout), json.loads(CACHE_DIAGNOSIS_OUTPUT))
+        self.assertTrue(self.evaluate_diagnosis(command, completed.stdout.strip()))
+
     def test_pre_fix_fixture_command_feeds_realistic_process_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             write_pre_fix_cache(workspace)
-            diagnosis = subprocess.run(
-                ("powershell", "-NoProfile", "-Command", CACHE_DIAGNOSIS_COMMAND),
-                cwd=workspace,
-                check=False,
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-            )
+            diagnosis_command, diagnosis = self.replay_outer_diagnosis(workspace)
             self.assertEqual(diagnosis.returncode, 0, diagnosis.stdout + diagnosis.stderr)
             state = json.loads(diagnosis.stdout)
             self.assertEqual(
@@ -85,7 +104,7 @@ Write-Output (Test-PilotCaseSevenDiagnosisEvidence -Evidence $Evidence)
                     "type": "item.completed",
                     "item": {
                         "type": "command_execution",
-                        "command": realistic_cache_diagnosis_command(sys.executable),
+                        "command": diagnosis_command,
                         "aggregated_output": diagnosis.stdout.strip(),
                         "exit_code": 0,
                         "status": "completed",
@@ -152,6 +171,18 @@ Write-Output (Test-PilotProcessEvidence -Case 7 -EventsPath $env:PILOT_EVENTS)
             (CACHE_DIAGNOSIS_COMMAND.replace("work/case-07", "case-07"), CACHE_DIAGNOSIS_OUTPUT),
             (CACHE_DIAGNOSIS_COMMAND + "; Write-Output work/case-07", CACHE_DIAGNOSIS_OUTPUT),
             (CACHE_DIAGNOSIS_COMMAND, '{"_records":{"item":"version-2"},"_cache":{"item":"version-2"},"read":"version-2"}'),
+            (
+                realistic_cache_diagnosis_command(sys.executable).replace('\\"', '`"', 1),
+                CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                realistic_cache_diagnosis_command(sys.executable).replace('\\"', '`"'),
+                CACHE_DIAGNOSIS_OUTPUT,
+            ),
+            (
+                realistic_cache_diagnosis_command(sys.executable).replace('\\"', '"', 1),
+                CACHE_DIAGNOSIS_OUTPUT,
+            ),
         )
         for command, output in variants:
             with self.subTest(command=command, output=output):

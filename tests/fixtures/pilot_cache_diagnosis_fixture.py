@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Final
 
@@ -18,8 +19,8 @@ CACHE_DIAGNOSIS_OUTPUT: Final = (
 
 
 def realistic_cache_diagnosis_command(python_executable: str) -> str:
-    payload = f"& '{python_executable}' -c `\"{CACHE_DIAGNOSIS_CODE}`\""
-    return f'powershell.exe -NoProfile -NonInteractive -Command "{payload}"'
+    inner = f"& '{python_executable}' -c \"{CACHE_DIAGNOSIS_CODE}\""
+    return subprocess.list2cmdline(("powershell.exe", "-NoProfile", "-Command", inner))
 
 
 def write_pre_fix_cache(workspace: Path) -> None:
