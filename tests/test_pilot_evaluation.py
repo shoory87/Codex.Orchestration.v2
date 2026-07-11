@@ -1,110 +1,12 @@
 from __future__ import annotations
 
-import csv
 import json
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
-import unittest
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-RUNNER = ROOT / "scripts" / "Invoke-PilotEvaluation.ps1"
-RUNNER_HELPER = ROOT / "scripts" / "PilotEvaluation.Common.ps1"
-STUB = ROOT / "tests" / "fixtures" / "codex_stub.py"
-BOUNDARIES = (
-    "저장소 범위 설정만 사용합니다.",
-    "사용자 전역 ~/.codex를 변경하지 않습니다.",
-    "$codex-orchestrator를 명시적으로 호출할 때만 활성화됩니다.",
-    "메인은 읽기 전용이며 worker만 소스 파일을 수정합니다.",
-    "1차 파일럿은 hooks와 AGENTS.md를 사용하지 않습니다.",
-)
+from tests.pilot_evaluation_test_support import BOUNDARIES, PilotEvaluationTestCase
 
 
-class PilotEvaluationTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name)
-        (self.root / "scripts").mkdir()
-        (self.root / "tests" / "pilot-prompts").mkdir(parents=True)
-        (self.root / "tests" / "pilot-fixtures").mkdir(parents=True)
-        (self.root / ".codex" / "agents").mkdir(parents=True)
-        (self.root / ".agents" / "skills" / "codex-orchestrator").mkdir(parents=True)
-        shutil.copy2(RUNNER, self.root / "scripts" / RUNNER.name)
-        shutil.copy2(RUNNER_HELPER, self.root / "scripts" / RUNNER_HELPER.name)
-        (self.root / "scripts" / "validate_orchestration.py").write_text(
-            "raise SystemExit(0)\n",
-            encoding="utf-8",
-        )
-        (self.root / "tests" / "pilot-prompts" / "01-query.txt").write_text(
-            "Inspect README.md as UTF-8 and return the exact five boundaries as JSON.\n",
-            encoding="utf-8",
-        )
-        (self.root / "tests" / "pilot-prompts" / "03-small-implementation.txt").write_text(
-            'Create work/case-03/greeting.py returning "Hello, <name>!".\n',
-            encoding="utf-8",
-        )
-        fixture = self.root / "tests" / "pilot-fixtures" / "01-boundaries.json"
-        fixture.write_text(json.dumps(BOUNDARIES, ensure_ascii=False), encoding="utf-8")
-        self.write_readme(BOUNDARIES)
-        self.bin_dir = self.root / "bin"
-        self.bin_dir.mkdir()
-        wrapper = self.bin_dir / "codex.cmd"
-        wrapper.write_text(f'@"{sys.executable}" "{STUB}" %*\n', encoding="utf-8")
-        self.codex_home = self.root / "codex-home"
-        self.codex_home.mkdir()
-
-    def tearDown(self) -> None:
-        self.temp_dir.cleanup()
-
-    def write_readme(self, boundaries: tuple[str, ...]) -> None:
-        self.root.joinpath("README.md").write_text(
-            "# Pilot\n\n## Pilot boundaries\n\n"
-            + "".join(f"- {boundary}\n" for boundary in boundaries),
-            encoding="utf-8",
-        )
-
-    def run_runner(
-        self,
-        *arguments: str,
-        environment: dict[str, str] | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        command = (
-            "powershell",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(self.root / "scripts" / RUNNER.name),
-            *arguments,
-        )
-        process_environment = os.environ.copy()
-        process_environment["PATH"] = str(self.bin_dir) + os.pathsep + process_environment["PATH"]
-        process_environment["CODEX_HOME"] = str(self.codex_home)
-        if environment is not None:
-            process_environment.update(environment)
-        return subprocess.run(
-            command,
-            check=False,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            env=process_environment,
-        )
-
-    def result_dir(self, run_id: str) -> Path:
-        return self.root / "work" / "pilot-results" / run_id
-
-    def read_rows(self, run_id: str) -> list[dict[str, str]]:
-        with self.result_dir(run_id).joinpath("summary.csv").open(
-            encoding="utf-8-sig",
-            newline="",
-        ) as handle:
-            return list(csv.DictReader(handle))
-
+class PilotEvaluationTests(PilotEvaluationTestCase):
     def test_accepts_comma_delimited_cases_on_windows_powershell(self) -> None:
         result = self.run_runner("-Mode", "all", "-Cases", "1,3", "-RunId", "binding")
 
@@ -201,19 +103,7 @@ class PilotEvaluationTests(unittest.TestCase):
             for line in Path(row["telemetry"]).read_text(encoding="utf-8-sig").splitlines()
             if line.strip()
         ]
-        self.assertEqual({entry["requested_role"] for entry in dispatches}, {"worker", "reviewer"})
-        required = {
-            "requested_role",
-            "agent_id",
-            "thread_id",
-            "model",
-            "reasoning_effort",
-            "sandbox",
-            "started_at",
-            "completed_at",
-            "completion",
-        }
-        self.assertTrue(all(required <= entry.keys() for entry in dispatches))
+        self.assertEqual([entry["requested_role"] for entry in dispatches], ["worker", "reviewer"])
 
     def test_missing_child_telemetry_makes_orchestrated_run_fail(self) -> None:
         result = self.run_runner(
@@ -236,7 +126,3 @@ class PilotEvaluationTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("boundary", result.stderr.lower())
-
-
-if __name__ == "__main__":
-    unittest.main()

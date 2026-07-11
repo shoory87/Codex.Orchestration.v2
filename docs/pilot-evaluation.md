@@ -5,7 +5,7 @@ Run each case twice:
 1. `baseline`: Sol `high`, workspace-write, and an explicit instruction not to use subagents.
 2. `orchestrated`: repository defaults plus an explicit `$codex-orchestrator` invocation.
 
-Every mode/case runs in a pristine isolated workspace. Generated files, pure JSONL model events, separate diagnostics, final responses, and child dispatch telemetry stay under ignored `work/pilot-results/<run-id>/` paths.
+Every mode/case runs in a pristine independent local Git clone. Generated files, pure JSONL model events, separate diagnostics, final responses, and child dispatch telemetry stay under ignored `work/pilot-results/<run-id>/` paths.
 
 ## Cases
 
@@ -32,4 +32,4 @@ Every mode/case runs in a pristine isolated workspace. Generated files, pure JSO
 
 ## Evidence
 
-`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream, diagnostics log, final response, telemetry stream, and isolated workspace per mode/case, plus a run-scoped `summary.csv`. Telemetry is derived from persisted Codex child rollout records and must include requested role, actual agent/thread ID, model, reasoning effort, sandbox, timestamps, and completion. The full matrix is blocked if smoke telemetry is absent or incomplete; final messages alone are insufficient evidence.
+`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream, diagnostics log, final response, telemetry stream, and isolated Git clone per mode/case, plus a run-scoped `summary.csv`. Telemetry is sorted by start time and must exactly match the documented role order and each role's configured model, reasoning effort, and sandbox. The full matrix is blocked if the final response is empty or smoke telemetry is absent, incomplete, out of order, or mismatched; final messages alone are insufficient evidence.

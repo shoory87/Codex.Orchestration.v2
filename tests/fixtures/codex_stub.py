@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,13 +37,16 @@ def requested_roles(prompt: str) -> tuple[str, ...]:
     return ("runner",)
 
 
-def write_child_rollout(parent_id: str, role: str, workspace: Path) -> None:
+def write_child_rollout(parent_id: str, role: str, workspace: Path, position: int) -> None:
     codex_home = Path(os.environ["CODEX_HOME"])
     session_dir = codex_home / "sessions" / "2026" / "07" / "11"
     session_dir.mkdir(parents=True, exist_ok=True)
     child_id = str(uuid4())
     model, effort, sandbox = MODEL_BY_ROLE[role]
-    timestamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    model = os.environ.get("PILOT_STUB_MODEL_OVERRIDE", model)
+    effort = os.environ.get("PILOT_STUB_EFFORT_OVERRIDE", effort)
+    sandbox = os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox)
+    timestamp = (datetime.now(UTC) + timedelta(seconds=position)).isoformat().replace("+00:00", "Z")
     records = (
         {
             "timestamp": timestamp,
@@ -99,7 +102,8 @@ def main() -> int:
     workspace = Path(option_value(arguments, "--cd"))
     final_path = Path(option_value(arguments, "--output-last-message"))
     final_path.parent.mkdir(parents=True, exist_ok=True)
-    final_path.write_text("STUB_OK\n", encoding="utf-8")
+    if os.environ.get("PILOT_STUB_OMIT_FINAL") != "1":
+        final_path.write_text("STUB_OK\n", encoding="utf-8")
     (final_path.parent / "captured-prompt.txt").write_text(prompt, encoding="utf-8")
 
     if os.environ.get("PILOT_STUB_DIAGNOSTIC") == "1":
@@ -123,9 +127,16 @@ def main() -> int:
             encoding="utf-8",
         )
 
+    if os.environ.get("PILOT_STUB_TRACKED_CHANGE") == "1":
+        with workspace.joinpath("README.md").open("a", encoding="utf-8") as handle:
+            handle.write("\nstub change\n")
+
     if os.environ.get("PILOT_STUB_OMIT_TELEMETRY") != "1":
-        for role in requested_roles(prompt):
-            write_child_rollout(parent_id, role, workspace)
+        roles = list(requested_roles(prompt))
+        if os.environ.get("PILOT_STUB_REVERSE_ROLES") == "1":
+            roles.reverse()
+        for position, role in enumerate(roles):
+            write_child_rollout(parent_id, role, workspace, position)
 
     return int(os.environ.get("PILOT_STUB_EXIT_CODE", "0"))
 

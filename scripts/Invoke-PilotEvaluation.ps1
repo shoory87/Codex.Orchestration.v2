@@ -13,6 +13,7 @@ $PromptDir = Join-Path $Root 'tests\pilot-prompts'
 $FixtureDir = Join-Path $Root 'tests\pilot-fixtures'
 $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.Telemetry.ps1')
 
 $CaseNumbers = @(Get-CaseNumbers -Values $Cases)
 if ($CaseNumbers -contains 1) {
@@ -88,6 +89,7 @@ foreach ($CurrentMode in $Modes) {
             Remove-Item -LiteralPath $RawDiagnosticsPath -Force
         }
         $EventResult = Test-EventStream -EventsPath $EventsPath -DiagnosticsPath $DiagnosticsPath
+        $FinalValid = Test-FinalResponse -FinalPath $FinalPath
         $TelemetryValid = $true
         if ($CurrentMode -eq 'orchestrated') {
             $TelemetryValid = Export-ChildTelemetry -SessionRoot $SessionRoot -FilesBefore $SessionFilesBefore -ParentThreadId $EventResult.parent_thread_id -TelemetryPath $TelemetryPath -Case $Case
@@ -95,7 +97,7 @@ foreach ($CurrentMode in $Modes) {
         else {
             New-Item -ItemType File -Force -Path $TelemetryPath | Out-Null
         }
-        $RowFailed = $ExitCode -ne 0 -or -not $EventResult.valid -or -not $TelemetryValid
+        $RowFailed = $ExitCode -ne 0 -or -not $EventResult.valid -or -not $FinalValid -or -not $TelemetryValid
         if ($RowFailed) {
             $HasFailures = $true
         }
@@ -106,6 +108,7 @@ foreach ($CurrentMode in $Modes) {
             exit_code = $ExitCode
             elapsed_seconds = [math]::Round($Stopwatch.Elapsed.TotalSeconds, 2)
             event_validation_ok = [bool]$EventResult.valid
+            final_validation_ok = [bool]$FinalValid
             telemetry_validation_ok = [bool]$TelemetryValid
             events = $EventsPath
             diagnostics = $DiagnosticsPath
