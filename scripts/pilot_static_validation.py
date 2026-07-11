@@ -19,6 +19,7 @@ from typing import Final
 
 from pilot_static_cases import VALIDATORS
 from pilot_static_risk_cases import RISK_VALIDATORS
+from pilot_static_transfer_case import TRANSFER_VALIDATORS
 
 
 MAX_SOURCE_BYTES: Final = 65_536
@@ -139,7 +140,7 @@ def validate(case: int, case_path: Path) -> tuple[SourceIdentity, ...] | None:
         return None
     parsed = tuple(result for result in results if result is not None)
     trees = tuple(tree for tree, _ in parsed)
-    validator = VALIDATORS.get(case) or RISK_VALIDATORS.get(case)
+    validator = VALIDATORS.get(case) or RISK_VALIDATORS.get(case) or TRANSFER_VALIDATORS.get(case)
     if len(parsed) != len(expected) or validator is None or not validator(trees):
         return None
     return tuple(identity for _, identity in parsed)

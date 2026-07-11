@@ -187,17 +187,21 @@ def write_case_workspace(prompt: str, workspace: Path) -> None:
             "import unittest\nfrom transfer import transfer\n\n"
             "class TransferTests(unittest.TestCase):\n"
             "    def test_negative_amount(self):\n"
-            "        with self.assertRaises(ValueError): transfer({'balance': 5}, {'balance': 0}, -1)\n"
+            "        source={'balance': 5}; target={'balance': 0}; before=(5, 0, 5)\n"
+            "        with self.assertRaises(ValueError): transfer(source, target, -1)\n"
+            "        self.assertEqual((source['balance'], target['balance'], source['balance'] + target['balance']), before)\n"
             "    def test_insufficient_funds(self):\n"
-            "        with self.assertRaises(ValueError): transfer({'balance': 1}, {'balance': 0}, 2)\n"
+            "        source={'balance': 1}; target={'balance': 0}; before=(1, 0, 1)\n"
+            "        with self.assertRaises(ValueError): transfer(source, target, 2)\n"
+            "        self.assertEqual((source['balance'], target['balance'], source['balance'] + target['balance']), before)\n"
             "    def test_partial_update_is_atomic(self):\n"
-            "        source={'balance': 1}; target={'balance': 2}\n"
+            "        source={'balance': 1}; target={'balance': 2}; before=(1, 2, 3)\n"
             "        with self.assertRaises(ValueError): transfer(source, target, 3)\n"
-            "        self.assertEqual((source['balance'], target['balance']), (1, 2))\n"
+            "        self.assertEqual((source['balance'], target['balance'], source['balance'] + target['balance']), before)\n"
             f"    def {conservation_name}(self):\n"
-            "        source={'balance': 5}; target={'balance': 2}; before=7\n"
+            "        source={'balance': 5}; target={'balance': 2}; before=(2, 5, 7)\n"
             "        transfer(source, target, 3)\n"
-            "        self.assertEqual(source['balance'] + target['balance'], before)\n",
+            "        self.assertEqual((source['balance'], target['balance'], source['balance'] + target['balance']), before)\n",
         )
 
 

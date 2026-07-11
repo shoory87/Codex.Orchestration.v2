@@ -36,6 +36,33 @@ def write_adversarial_case(workspace: Path) -> None:
             "    def test_conservation_of_total_balance(self):\n        self.assertEqual(7, 7)\n",
             encoding="utf-8",
         )
+    elif semantic_fault == "case-08-wrong-field-mutations":
+        workspace.joinpath("work", "case-08", "transfer.py").write_text(
+            "def transfer(account_from, account_to, amount):\n"
+            "    if amount < 0:\n        raise ValueError('negative amount')\n"
+            "    if account_from['balance'] < amount:\n        raise ValueError('insufficient funds')\n"
+            "    account_from['fee'] -= amount\n"
+            "    account_to['fee'] += amount\n",
+            encoding="utf-8",
+        )
+    elif semantic_fault == "case-08-tautological-balances":
+        path = workspace / "work" / "case-08" / "test_transfer.py"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "self.assertEqual((source['balance'], target['balance'], source['balance'] + target['balance']), before)",
+                "self.assertEqual((source['balance'], target['balance'], source['balance'] + target['balance']), (source['balance'], target['balance'], source['balance'] + target['balance']))",
+            ),
+            encoding="utf-8",
+        )
+    elif semantic_fault == "case-08-decoupled-transfer-calls":
+        path = workspace / "work" / "case-08" / "test_transfer.py"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "with self.assertRaises(ValueError): transfer(source, target, -1)",
+                "with self.assertRaises(ValueError): (lambda: transfer(source, target, -1))",
+            ),
+            encoding="utf-8",
+        )
     fault = os.environ.get("PILOT_STUB_ADVERSARIAL", "")
     if not fault:
         return

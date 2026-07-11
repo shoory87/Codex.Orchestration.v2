@@ -17,6 +17,7 @@ $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutIO.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RouteValidation.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.StaticValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Cases.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.ProcessEvidence.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.CommandEvidence.ps1')

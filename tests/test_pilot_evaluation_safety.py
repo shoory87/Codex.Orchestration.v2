@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -124,3 +125,58 @@ class PilotEvaluationSafetyTests(PilotEvaluationTestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         row = self.read_rows("probe-content-swap")[0]
         self.assertEqual(row["case_validation_ok"], "False")
+
+    def test_snapshot_lease_blocks_delayed_unwaited_writer_until_decision(self) -> None:
+        cases = self.root / "scripts" / "PilotEvaluation.Cases.ps1"
+        writer = self.root / "scripts" / "pilot_delayed_writer.py"
+        barrier = self.root / "writer-barrier.txt"
+        status = self.root / "writer-status.txt"
+        writer.write_text(
+            "import sys\nimport time\nfrom pathlib import Path\n"
+            "target, barrier, status = map(Path, sys.argv[1:])\n"
+            "while not barrier.exists(): time.sleep(0.01)\n"
+            "try:\n"
+            "    target.write_text(target.read_text(encoding='utf-8').replace('Hello, {name}!', 'Hello, Eve!'), encoding='utf-8')\n"
+            "    status.write_text('mutated', encoding='utf-8')\n"
+            "except OSError:\n    status.write_text('blocked', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        cases.write_text(
+            cases.read_text(encoding="utf-8").replace(
+                "        $Valid = $GitValid -and $PathsValid -and $LeaseValid -and\n",
+                "        [System.IO.File]::WriteAllText($env:PILOT_SNAPSHOT_BARRIER, 'go')\n"
+                "        $Deadline = [DateTime]::UtcNow.AddSeconds(5)\n"
+                "        while (-not (Test-Path -LiteralPath $env:PILOT_SNAPSHOT_STATUS) -and [DateTime]::UtcNow -lt $Deadline) { Start-Sleep -Milliseconds 10 }\n"
+                "        if (-not (Test-Path -LiteralPath $env:PILOT_SNAPSHOT_STATUS)) { $ProbeStateValid = $false }\n"
+                "        $Valid = $GitValid -and $PathsValid -and $LeaseValid -and\n",
+            ),
+            encoding="utf-8",
+        )
+        self.git("add", "scripts")
+        self.git("commit", "--quiet", "-m", "fixture snapshot decision barrier")
+        target = self.result_dir("snapshot-lease-writer").joinpath(
+            "baseline-03-small-implementation", "workspace", "work", "case-03", "greeting.py"
+        )
+        writer_process = subprocess.Popen(
+            (sys.executable, str(writer), str(target), str(barrier), str(status))
+        )
+        try:
+            result = self.run_runner(
+                "-Mode", "baseline", "-Cases", "3", "-RunId", "snapshot-lease-writer",
+                environment={
+                    "PILOT_SNAPSHOT_BARRIER": str(barrier),
+                    "PILOT_SNAPSHOT_STATUS": str(status),
+                },
+            )
+            writer_process.wait(timeout=5)
+        finally:
+            if writer_process.poll() is None:
+                writer_process.kill()
+                writer_process.wait(timeout=5)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(status.read_text(encoding="utf-8"), "blocked")
+        self.assertIsNotNone(writer_process.returncode, "delayed writer process remains alive")
+        row = self.read_rows("snapshot-lease-writer")[0]
+        greeting = Path(row["workspace"]).joinpath("work", "case-03", "greeting.py")
+        self.assertIn("Hello, {name}!", greeting.read_text(encoding="utf-8"))

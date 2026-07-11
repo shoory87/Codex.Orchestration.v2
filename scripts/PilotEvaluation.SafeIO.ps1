@@ -103,3 +103,92 @@ function Get-PilotLockedFileHash {
         if ($Stream) { $Stream.Dispose() }
     }
 }
+
+function Open-PilotReadLease {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][long]$MaxBytes
+    )
+    if (-not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+        return $null
+    }
+    $Stream = $null
+    try {
+        $Stream = [System.IO.FileStream]::new(
+            $Path,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            [System.IO.FileShare]::Read,
+            4096,
+            [System.IO.FileOptions]::SequentialScan
+        )
+        if (
+            -not (Test-PilotReparseSafePath -Root $Root -Path $Path) -or
+            $Stream.Length -gt $MaxBytes
+        ) {
+            $Stream.Dispose()
+            return $null
+        }
+        return [pscustomobject]@{
+            resolved = [System.IO.Path]::GetFullPath($Path)
+            stream = $Stream
+        }
+    }
+    catch {
+        if ($Stream) { $Stream.Dispose() }
+        return $null
+    }
+}
+
+function Open-PilotSnapshotLeases {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string[]]$RelativePaths,
+        [Parameter(Mandatory = $true)][long]$MaxBytes
+    )
+    $Leases = [System.Collections.Generic.List[object]]::new()
+    foreach ($Relative in $RelativePaths) {
+        $Path = [System.IO.Path]::GetFullPath((Join-Path $Root $Relative))
+        $Lease = Open-PilotReadLease -Root $Root -Path $Path -MaxBytes $MaxBytes
+        if ($null -eq $Lease) {
+            foreach ($Opened in $Leases) { $Opened.stream.Dispose() }
+            return @()
+        }
+        $Leases.Add($Lease)
+    }
+    return @($Leases)
+}
+
+function Get-PilotLeaseHash {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][pscustomobject]$Lease
+    )
+    if (-not (Test-PilotReparseSafePath -Root $Root -Path ([string]$Lease.resolved))) {
+        return $null
+    }
+    $Hash = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $Lease.stream.Position = 0
+        $Digest = $Hash.ComputeHash($Lease.stream)
+        if (-not (Test-PilotReparseSafePath -Root $Root -Path ([string]$Lease.resolved))) {
+            return $null
+        }
+        return [pscustomobject]@{
+            resolved = [string]$Lease.resolved
+            size = [long]$Lease.stream.Length
+            sha256 = ConvertTo-PilotHex -Bytes $Digest
+        }
+    }
+    finally {
+        $Hash.Dispose()
+    }
+}
+
+function Close-PilotSnapshotLeases {
+    param([Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Leases)
+    foreach ($Lease in $Leases) {
+        if ($Lease -and $Lease.stream) { $Lease.stream.Dispose() }
+    }
+}

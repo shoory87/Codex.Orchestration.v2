@@ -188,6 +188,9 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (8, "case-08-trivial-test"),
             (8, "case-08-fake-valueerror-call"),
             (8, "case-08-decoupled-assertions"),
+            (8, "case-08-wrong-field-mutations"),
+            (8, "case-08-tautological-balances"),
+            (8, "case-08-decoupled-transfer-calls"),
         )
         for index, (case, fault) in enumerate(faults):
             with self.subTest(case=case, fault=fault):
