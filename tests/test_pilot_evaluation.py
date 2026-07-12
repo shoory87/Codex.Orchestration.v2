@@ -91,6 +91,8 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         for prompt in (case_three, case_seven):
             self.assertIn("Do not add an `if __name__` runner block.", prompt)
             self.assertIn("Do not run git add, git commit, or git reset.", prompt)
+        self.assertIn('greet("Ada")', case_three)
+        self.assertIn('"Hello, Ada!"', case_three)
         self.assertIn('Use "old" then "new" in the unittest.', case_seven)
 
     def test_full_matrix_prompts_disclose_their_exact_evidence_contracts(self) -> None:
