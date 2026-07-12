@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -116,6 +118,20 @@ def main() -> int:
     workspace = Path(option_value(arguments, "--cd"))
     final_path = Path(option_value(arguments, "--output-last-message"))
     final_path.parent.mkdir(parents=True, exist_ok=True)
+    if os.environ.get("PILOT_STUB_HANG_WITH_GRANDCHILD") == "1":
+        hang_seconds = float(os.environ.get("PILOT_STUB_HANG_SECONDS", "120"))
+        grandchild = subprocess.Popen(
+            (sys.executable, "-c", f"import time; time.sleep({hang_seconds!r})"),
+            stdout=None,
+            stderr=None,
+        )
+        final_path.parent.joinpath("hanging-pids.json").write_text(
+            json.dumps({"child": os.getpid(), "grandchild": grandchild.pid}),
+            encoding="utf-8",
+        )
+        sys.stdout.flush()
+        sys.stderr.flush()
+        time.sleep(hang_seconds)
     requested_model = option_value(arguments, "--model") if "--model" in arguments else ""
     requested_effort = reasoning_effort(arguments)
     requested_sandbox = option_value(arguments, "--sandbox") if "--sandbox" in arguments else ""
@@ -188,6 +204,8 @@ def main() -> int:
         else:
             final_response = case_final_response(prompt, workspace) + "\n"
         final_path.write_text(final_response, encoding="utf-8")
+        if os.environ.get("PILOT_STUB_INVALID_UTF8_FINAL") == "1":
+            final_path.write_bytes(b"\xff\xfe")
     (final_path.parent / "captured-prompt.txt").write_text(prompt, encoding="utf-8")
 
     if is_role_session:
@@ -204,6 +222,10 @@ def main() -> int:
         if os.environ.get("PILOT_STUB_OMIT_THREAD_ID") != "1":
             thread_event["thread_id"] = parent_id
         print(json.dumps(thread_event))
+        if os.environ.get("PILOT_STUB_DUPLICATE_THREAD_STDOUT") == "1":
+            print(json.dumps(thread_event))
+        if os.environ.get("PILOT_STUB_CONFLICTING_THREAD_STDOUT") == "1":
+            print(json.dumps({"type": "thread.started", "thread_id": str(uuid4())}))
         for event in case_process_events(prompt, is_role_session=is_role_session, role=role):
             print(json.dumps(event))
         print(json.dumps({"type": "turn.completed"}))

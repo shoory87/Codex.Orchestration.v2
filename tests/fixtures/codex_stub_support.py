@@ -25,6 +25,7 @@ def reasoning_effort(arguments: list[str]) -> str:
 def write_role_capture(arguments: list[str], final_path: Path) -> None:
     output_directory = final_path.parent
     captured_arguments = {
+        "argv": arguments,
         "model": option_value(arguments, "--model"),
         "reasoning_effort": reasoning_effort(arguments),
         "sandbox": option_value(arguments, "--sandbox"),
@@ -127,11 +128,15 @@ def _write_rollout(
             "type": "session_meta",
             "payload": {
                 "id": thread_id,
-                "session_id": thread_id,
+                "session_id": (
+                    str(uuid4())
+                    if os.environ.get("PILOT_STUB_CONFLICTING_META_THREAD") == "1"
+                    else thread_id
+                ),
                 "timestamp": payload_started_at,
                 "cwd": str(workspace),
                 "source": "exec",
-                "is_ephemeral": False,
+                "is_ephemeral": os.environ.get("PILOT_STUB_EPHEMERAL_ROLLOUT") == "1",
             },
         },
         {
@@ -149,11 +154,40 @@ def _write_rollout(
             "payload": {"type": completion},
         },
     )
+    meta_payload_mode = os.environ.get("PILOT_STUB_META_PAYLOAD_MODE", "")
+    if meta_payload_mode == "list":
+        records[0]["payload"] = []
+    elif meta_payload_mode == "missing":
+        records[0].pop("payload")
+    elif meta_payload_mode == "string":
+        records[0]["payload"] = "wrong"
+    if os.environ.get("PILOT_STUB_META_ID_MODE") == "list":
+        records[0]["payload"]["id"] = []
+    if os.environ.get("PILOT_STUB_CONTEXT_PAYLOAD_MODE") == "list":
+        records[1]["payload"] = []
+    if os.environ.get("PILOT_STUB_SANDBOX_POLICY_MODE") == "list":
+        records[1]["payload"]["sandbox_policy"] = []
+    if os.environ.get("PILOT_STUB_TERMINAL_PAYLOAD_MODE") == "list":
+        records[-1]["payload"] = []
+    context_mode = os.environ.get("PILOT_STUB_CONTEXT_MODE", "")
+    if context_mode in {"duplicate", "conflicting"}:
+        extra_context = json.loads(json.dumps(records[1]))
+        if context_mode == "conflicting":
+            extra_context["payload"]["model"] = "conflicting-model"
+        records = (records[0], records[1], extra_context, *records[2:])
+    terminal_mode = os.environ.get("PILOT_STUB_TERMINAL_MODE", "")
+    if terminal_mode == "duplicate":
+        records = (*records, json.loads(json.dumps(records[-1])))
+    elif terminal_mode == "aborted_then_complete":
+        aborted = json.loads(json.dumps(records[-1]))
+        aborted["payload"]["type"] = "turn_aborted"
+        records = (*records[:-1], aborted, records[-1])
+    if os.environ.get("PILOT_STUB_DUPLICATE_META") == "1":
+        records = (records[0], *records)
     rollout = session_dir / f"rollout-{thread_id}.jsonl"
-    rollout.write_text(
-        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
-        encoding="utf-8",
-    )
+    mode = "a" if os.environ.get("PILOT_STUB_APPEND_ROLLOUT") == "1" else "w"
+    with rollout.open(mode, encoding="utf-8", newline="\n") as stream:
+        stream.write("".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records))
 
 
 def write_top_level_rollout(
@@ -192,3 +226,11 @@ def write_top_level_rollout(
         os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox),
         completion,
     )
+    rollout = session_dir / f"rollout-{thread_id}.jsonl"
+    if os.environ.get("PILOT_STUB_ROLLOUT_JSON_ARRAY") == "1":
+        rollout.write_text("[]\n", encoding="utf-8")
+    if os.environ.get("PILOT_STUB_DUPLICATE_ROLLOUT") == "1":
+        session_dir.joinpath(f"duplicate-{thread_id}.jsonl").write_bytes(rollout.read_bytes())
+    if os.environ.get("PILOT_STUB_MALFORMED_APPENDED_ROLLOUT") == "1":
+        with rollout.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write("{malformed\n")
