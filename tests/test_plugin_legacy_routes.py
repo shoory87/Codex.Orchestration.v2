@@ -1,18 +1,12 @@
 from __future__ import annotations
 
 import json
-import importlib.util
-import io
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
-from types import ModuleType
-from unittest.mock import patch
 
 from tests.wrapper_test_support import ROOT, WrapperTestCase
 from tests.plugin_legacy_test_support import RecordingInvoker, role_catalog
@@ -27,75 +21,11 @@ SCRIPTS = (
     / "scripts"
 )
 PYTHON_ENTRYPOINT = SCRIPTS / "run_orchestration.py"
-STUB = ROOT / "tests" / "fixtures" / "codex_stub.py"
 ROUTES = ("runner", "worker,reviewer", "deep-reasoner,worker,reviewer")
 COMPATIBILITY_FIXTURE = ROOT / "tests" / "fixtures" / "v0_2_compatibility.json"
 
 
-def load_python_entrypoint() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("todo5_python_baseline", PYTHON_ENTRYPOINT)
-    if spec is None or spec.loader is None:
-        raise AssertionError("legacy Python entrypoint could not be loaded")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 class LegacyBaselineCharacterizationTests(WrapperTestCase):
-    def test_current_python_entry_runs_all_three_routes_unchanged(self) -> None:
-        # Given: the current Python entrypoint and executable Codex stub.
-        module = load_python_entrypoint()
-        original_run = subprocess.run
-        environment = os.environ.copy()
-        environment["CODEX_HOME"] = str(self.codex_home)
-
-        def run_stub(command: tuple[str, ...], **keywords: str | bool) -> subprocess.CompletedProcess[str]:
-            completed = original_run(
-                (sys.executable, str(STUB), *command[1:]),
-                input=keywords["input"],
-                text=True,
-                capture_output=True,
-                check=False,
-                env=environment,
-            )
-            if completed.returncode != 0:
-                raise AssertionError(completed.stderr)
-            return completed
-
-        for route in ROUTES:
-            with self.subTest(route=route):
-                output = self.root / "work" / f"python-baseline-{route.replace(',', '-')}"
-
-                # When: the unchanged entrypoint runs a supported legacy route.
-                stdout = io.StringIO()
-                argv = [
-                        str(PYTHON_ENTRYPOINT),
-                        "--workspace",
-                        str(self.root),
-                        "--route",
-                        route,
-                        "--task",
-                        "Baseline task bytes: ; $(not-a-shell)",
-                        "--output-directory",
-                        str(output),
-                ]
-                with (
-                    patch.object(sys, "argv", argv),
-                    patch.object(module.subprocess, "run", side_effect=run_stub),
-                    redirect_stdout(stdout),
-                ):
-                    exit_code = module.main()
-
-                # Then: normalized dispatch order and stdout shape remain stable.
-                payload = json.loads(stdout.getvalue())
-                self.assertEqual(exit_code, 0, payload)
-                self.assertEqual(set(payload), {"dispatches"})
-                self.assertEqual(
-                    [item["role"] for item in payload["dispatches"]],
-                    route.split(","),
-                )
-
     def test_current_powershell_wrapper_runs_all_three_routes_unchanged(self) -> None:
         for route in ROUTES:
             with self.subTest(route=route):

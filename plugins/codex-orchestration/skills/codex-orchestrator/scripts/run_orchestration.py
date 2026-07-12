@@ -1,121 +1,151 @@
+"""Thin standard-library CLI for the installable orchestration runtime."""
+
 from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
-import tomllib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Final
 
 
-DEFAULT_CONFIG: Final = Path(__file__).parents[1] / "references" / "default-roles.toml"
-ROUTES: Final[dict[str, tuple[str, ...]]] = {
-    "runner": ("runner",),
-    "worker,reviewer": ("worker", "reviewer"),
-    "deep-reasoner,worker,reviewer": ("deep-reasoner", "worker", "reviewer"),
-}
+MINIMUM_PYTHON: Final = (3, 11)
+ROUTES: Final = (
+    "runner",
+    "worker,reviewer",
+    "deep-reasoner,worker,reviewer",
+    "orchestrated",
+)
 
 
 @dataclass(frozen=True, slots=True)
-class Role:
-    model: str
-    reasoning_effort: str
-    sandbox: str
+class CliError(Exception):
+    reason: str
+
+    def __str__(self) -> str:
+        return self.reason
 
 
-def read_toml(path: Path) -> dict[str, object]:
-    with path.open("rb") as file:
-        return tomllib.load(file)
+@dataclass(frozen=True, slots=True)
+class CliInputs:
+    workspace: Path
+    output_directory: Path
+    route: str
+    task: str
+    role_config: Path | None
+    research_scope: str
 
 
-def load_roles(workspace: Path, explicit_config: Path | None) -> dict[str, Role]:
-    source = read_toml(DEFAULT_CONFIG)
-    configured = explicit_config or workspace / ".codex-orchestration.toml"
-    override = read_toml(configured) if configured.is_file() else {}
-    defaults = source["roles"]
-    additions = override.get("roles", {})
-    if not isinstance(defaults, dict) or not isinstance(additions, dict):
-        raise ValueError("roles must be TOML tables")
-    roles: dict[str, Role] = {}
-    for name, values in defaults.items():
-        if not isinstance(name, str) or not isinstance(values, dict):
-            raise ValueError("invalid bundled role contract")
-        candidate = dict(values)
-        custom = additions.get(name)
-        if custom is not None:
-            if not isinstance(custom, dict):
-                raise ValueError(f"roles.{name} must be a TOML table")
-            candidate.update(custom)
-        try:
-            roles[name] = Role(
-                model=str(candidate["model"]),
-                reasoning_effort=str(candidate["reasoning_effort"]),
-                sandbox=str(candidate["sandbox"]),
-            )
-        except KeyError as error:
-            raise ValueError(f"roles.{name} is missing {error.args[0]}") from error
-    if roles["worker"].sandbox != "workspace-write":
-        raise ValueError("roles.worker.sandbox must be workspace-write")
-    if any(roles[name].sandbox != "read-only" for name in roles if name != "worker"):
-        raise ValueError("only roles.worker may use workspace-write")
-    return roles
+@dataclass(frozen=True, slots=True)
+class TerminalFailure:
+    route_version: int
+    success: bool
+    exit_code: int
+    output_directory: str
+    final: str
+    manifest: str
+    failure: str
+    dispatches: tuple[()]
 
 
-def run_role(workspace: Path, output: Path, role_name: str, role: Role, task: str) -> int:
-    output.mkdir(parents=True, exist_ok=True)
-    events = output / "events.jsonl"
-    diagnostics = output / "diagnostics.log"
-    final = output / "final.txt"
-    command = (
-        "codex",
-        "exec",
-        "--cd",
-        str(workspace),
-        "--strict-config",
-        "--color",
-        "never",
-        "--json",
-        "--model",
-        role.model,
-        "--sandbox",
-        role.sandbox,
-        "-c",
-        f'model_reasoning_effort="{role.reasoning_effort}"',
-        "--output-last-message",
-        str(final),
-        "-",
+def _terminal_failure(exit_code: int, output: Path, failure: str) -> str:
+    summary = TerminalFailure(
+        1,
+        False,
+        exit_code,
+        str(output),
+        str(output / "final.txt"),
+        str(output / "run-manifest.json"),
+        failure,
+        (),
     )
-    prompt = f"Act only as {role_name}.\n\nOriginal task:\n{task}\n"
-    completed = subprocess.run(command, input=prompt, text=True, capture_output=True, check=False)
-    events.write_text(completed.stdout, encoding="utf-8")
-    diagnostics.write_text(completed.stderr, encoding="utf-8")
-    return completed.returncode
+    return json.dumps(asdict(summary), ensure_ascii=False, separators=(",", ":"))
 
 
-def main() -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a bounded Codex orchestration route.")
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--route", choices=tuple(ROUTES), required=True)
-    parser.add_argument("--task", required=True)
+    parser.add_argument("--route", choices=ROUTES, required=True)
+    tasks = parser.add_mutually_exclusive_group(required=True)
+    tasks.add_argument("--task")
+    tasks.add_argument("--task-file", type=Path)
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--role-config", type=Path)
-    arguments = parser.parse_args()
-    workspace = arguments.workspace.resolve()
+    parser.add_argument("--research-scope", choices=("local", "web"), default="local")
+    return parser
+
+
+def _read_task(inline: str | None, task_file: Path | None) -> str:
+    if task_file is None:
+        task = inline or ""
+    else:
+        try:
+            content = task_file.read_bytes()
+        except OSError as error:
+            raise CliError(f"cannot read --task-file: {error}") from error
+        if content.startswith(b"\xef\xbb\xbf"):
+            raise CliError("--task-file must be UTF-8 without a BOM")
+        try:
+            task = content.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as error:
+            raise CliError("--task-file must contain strict UTF-8") from error
+    if not task.strip():
+        raise CliError("task must be nonblank")
+    return task
+
+
+def _inputs(namespace: argparse.Namespace) -> CliInputs:
+    try:
+        workspace = namespace.workspace.resolve(strict=True)
+    except OSError as error:
+        raise CliError("--workspace must be an existing directory") from error
     if not workspace.is_dir():
-        parser.error("--workspace must be an existing directory")
-    roles = load_roles(workspace, arguments.role_config)
-    result: list[dict[str, object]] = []
-    for index, name in enumerate(ROUTES[arguments.route], start=1):
-        role = roles[name]
-        dispatch = arguments.output_directory / f"dispatch-{index:02d}-{name}"
-        code = run_role(workspace, dispatch, name, role, arguments.task)
-        result.append({"role": name, "exit_code": code, "output": str(dispatch)})
-        if code != 0:
-            break
-    print(json.dumps({"dispatches": result}, ensure_ascii=False))
-    return 0 if all(entry["exit_code"] == 0 for entry in result) else 1
+        raise CliError("--workspace must be an existing directory")
+    return CliInputs(
+        workspace,
+        namespace.output_directory,
+        namespace.route,
+        _read_task(namespace.task, namespace.task_file),
+        namespace.role_config,
+        namespace.research_scope,
+    )
+
+
+def main() -> int:  # noqa: BROAD_EXCEPT_OK - sole CLI boundary redacts unexpected defects.
+    parser = _parser()
+    if sys.version_info < MINIMUM_PYTHON:
+        parser.error("Python 3.11 or newer is required")
+    arguments = parser.parse_args()
+    requested_output = arguments.output_directory
+    try:
+        requested_output = requested_output.resolve()
+        inputs = _inputs(arguments)
+        from orchestration_contract_models import ResearchScope
+        from orchestration_engine import RuntimeRequest, RuntimeRoute, execute
+
+        result = execute(
+            RuntimeRequest(
+                inputs.workspace,
+                inputs.output_directory,
+                RuntimeRoute(inputs.route),
+                inputs.task,
+                inputs.role_config,
+                ResearchScope(inputs.research_scope),
+            )
+        )
+    except CliError as error:
+        parser.error(str(error))
+    except KeyboardInterrupt:
+        if arguments.route == "orchestrated":
+            print(_terminal_failure(130, requested_output, "user cancellation"))
+        return 130
+    except Exception:  # noqa: BROAD_EXCEPT_OK - terminal boundary must not disclose internals.
+        if arguments.route == "orchestrated":
+            print(_terminal_failure(70, requested_output, "internal controller failure"))
+        return 70
+    print(result.payload)
+    return result.exit_code
 
 
 if __name__ == "__main__":

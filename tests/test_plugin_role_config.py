@@ -16,7 +16,6 @@ SCRIPTS = PLUGIN / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import run_orchestration  # noqa: E402
 from orchestration_config import (  # noqa: E402
     ConfigFileNotFoundError,
     ConfigReadError,
@@ -24,6 +23,7 @@ from orchestration_config import (  # noqa: E402
     RoleName,
     load_role_catalog,
 )
+from orchestration_legacy import load_python_legacy_role_catalog  # noqa: E402
 
 
 class LegacyRoleLoaderCharacterizationTests(unittest.TestCase):
@@ -40,12 +40,12 @@ class LegacyRoleLoaderCharacterizationTests(unittest.TestCase):
             )
 
             # When: the current legacy loader receives an explicit config.
-            roles = run_orchestration.load_roles(workspace, explicit)
+            roles = load_python_legacy_role_catalog(workspace, explicit)
 
             # Then: explicit wins and the fixed permission boundary is retained.
-            self.assertEqual(roles["worker"].model, "explicit-model")
-            self.assertEqual(roles["worker"].sandbox, "workspace-write")
-            self.assertEqual(roles["reviewer"].sandbox, "read-only")
+            self.assertEqual(roles.worker.model, "explicit-model")
+            self.assertEqual(roles.worker.sandbox, "workspace-write")
+            self.assertEqual(roles.reviewer.sandbox, "read-only")
 
 
 class StrictRoleConfigContractTests(unittest.TestCase):
