@@ -64,6 +64,10 @@ Write-Output (Test-PilotGreenTestEvidence -Evidence $Evidence -Case 3)
                 '"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "C:\\Python311\\python.exe -m unittest discover -s work/case-03 -v"',
                 "Ran 1 test in 0.01s\n\nOK",
             ),
+            EvidenceCase(
+                '"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "& \\"C:\\Python311\\python.exe\\" -m unittest discover -s work/case-03 -v"',
+                "Ran 1 test in 0.01s\n\nOK",
+            ),
         )
         for case in cases:
             with self.subTest(command=case.command):

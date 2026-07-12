@@ -65,6 +65,7 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         source = capture.read_text(encoding="utf-8")
         self.assertIn("class Cache:", source)
         self.assertNotIn("self._cache.pop", source)
+        self.assertFalse(source.startswith("\ufeff"))
 
     def test_case_seven_prompt_declares_the_preprovisioned_fixture(self) -> None:
         prompt = ROOT.joinpath("tests", "pilot-prompts", "07-root-cause.txt").read_text(

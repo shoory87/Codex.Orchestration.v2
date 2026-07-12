@@ -96,7 +96,7 @@ function Get-PilotCodexEnvelopeInnerCommand {
     ) {
         return ''
     }
-    return $Match.Groups['inner'].Value
+    return $Match.Groups['inner'].Value.Replace('\"', '"')
 }
 
 function Get-PilotStrictCommandParts {

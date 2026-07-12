@@ -74,7 +74,7 @@ function Initialize-PilotCaseFixture {
     if ($Case -ne 7) { return }
     $CasePath = Join-Path $Workspace 'work\case-07'
     New-Item -ItemType Directory -Force -Path $CasePath | Out-Null
-    @'
+    $Fixture = @'
 class Cache:
     def __init__(self):
         self._records = {}
@@ -87,7 +87,9 @@ class Cache:
         if key not in self._cache:
             self._cache[key] = self._records[key]
         return self._cache[key]
-'@ | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $CasePath 'cache.py')
+'@
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText((Join-Path $CasePath 'cache.py'), $Fixture, $Utf8NoBom)
 }
 
 function Initialize-RunDirectory {
