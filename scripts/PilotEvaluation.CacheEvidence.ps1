@@ -30,7 +30,7 @@ function Test-PilotCacheStateOutput {
 function Get-PilotCapturedCacheProbeParts {
     param([Parameter(Mandatory = $true)][string]$Command)
     $Pattern = '^(?:"(?<shell>[^"`]+)"|(?<shell>\S+))' +
-        '(?<flags>(?: -[A-Za-z]+)*) -Command "& ''(?<python>[^''`]+)'' -c ' +
+        '(?<flags>(?: -[A-Za-z]+)*) -Command "(?:& ''(?<quoted_python>[^''`]+)''|(?<direct_python>[^ "`]+)) -c ' +
         '\\"(?<code>[^"\\`]+)\\""$'
     $Match = [regex]::Match($Command, $Pattern)
     if (-not $Match.Success) {
@@ -50,8 +50,14 @@ function Get-PilotCapturedCacheProbeParts {
     ) {
         return @()
     }
+    $Python = if ($Match.Groups['quoted_python'].Success) {
+        $Match.Groups['quoted_python'].Value
+    }
+    else {
+        $Match.Groups['direct_python'].Value
+    }
     return @(
-        $Match.Groups['python'].Value.Replace('\', '/').ToLowerInvariant(),
+        $Python.Replace('\', '/').ToLowerInvariant(),
         '-c',
         $Match.Groups['code'].Value.ToLowerInvariant()
     )

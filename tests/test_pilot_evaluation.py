@@ -41,6 +41,19 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
                 prompt,
             )
 
+    def test_implementation_prompts_state_static_and_git_constraints(self) -> None:
+        case_three = ROOT.joinpath("tests", "pilot-prompts", "03-small-implementation.txt").read_text(
+            encoding="utf-8"
+        )
+        case_seven = ROOT.joinpath("tests", "pilot-prompts", "07-root-cause.txt").read_text(
+            encoding="utf-8"
+        )
+
+        for prompt in (case_three, case_seven):
+            self.assertIn("Do not add an `if __name__` runner block.", prompt)
+            self.assertIn("Do not run git add, git commit, or git reset.", prompt)
+        self.assertIn('Use "old" then "new" in the unittest.', case_seven)
+
     def test_all_cases_persist_successful_semantic_validation(self) -> None:
         result = self.run_runner(
             "-Mode",

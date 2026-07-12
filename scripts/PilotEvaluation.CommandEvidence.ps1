@@ -79,27 +79,52 @@ function Get-PilotLiteralCommandParts {
     return @($Parts)
 }
 
+function Get-PilotCodexEnvelopeInnerCommand {
+    param([Parameter(Mandatory = $true)][string]$Command)
+    $Pattern = '^(?s:"(?<shell>[^"`]+)"|(?<shell>\S+))(?<flags>(?: -[A-Za-z]+)*) -Command "(?<inner>.*)"$'
+    $Match = [regex]::Match($Command, $Pattern)
+    if (-not $Match.Success) { return '' }
+    $Shell = $Match.Groups['shell'].Value.Replace('\', '/')
+    if ($Shell -notmatch '(?i)(^|/)(powershell|pwsh)(?:\.exe)?$') { return '' }
+    $Flags = @(
+        $Match.Groups['flags'].Value.Trim() -split '\s+' |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+    if (
+        @($Flags | Where-Object { $_ -cnotin @('-NoProfile', '-NonInteractive') }).Count -ne 0 -or
+        @($Flags | Select-Object -Unique).Count -ne $Flags.Count
+    ) {
+        return ''
+    }
+    return $Match.Groups['inner'].Value
+}
+
 function Get-PilotStrictCommandParts {
     param([Parameter(Mandatory = $true)][string]$Command)
     $OuterAst = Get-PilotSingleCommandAst -Command $Command
-    if ($null -eq $OuterAst) { return @() }
-    $OuterParts = @(Get-PilotLiteralCommandParts -CommandAst $OuterAst)
-    if ($OuterParts.Count -eq 0) { return @() }
-    $OuterName = $OuterParts[0].Replace('\', '/')
-    if ($OuterName -match '(?i)(^|/)(powershell|pwsh)(?:\.exe)?$') {
-        $CommandIndexes = @(0..($OuterParts.Count - 1) | Where-Object {
-            $OuterParts[$_] -ieq '-Command'
-        })
-        if (
-            $CommandIndexes.Count -ne 1 -or
-            $CommandIndexes[0] -ne $OuterParts.Count - 2
-        ) {
-            return @()
+    if ($null -eq $OuterAst) {
+        $Command = Get-PilotCodexEnvelopeInnerCommand -Command $Command
+        if ([string]::IsNullOrWhiteSpace($Command)) { return @() }
+    }
+    else {
+        $OuterParts = @(Get-PilotLiteralCommandParts -CommandAst $OuterAst)
+        if ($OuterParts.Count -eq 0) { return @() }
+        $OuterName = $OuterParts[0].Replace('\', '/')
+        if ($OuterName -match '(?i)(^|/)(powershell|pwsh)(?:\.exe)?$') {
+            $CommandIndexes = @(0..($OuterParts.Count - 1) | Where-Object {
+                $OuterParts[$_] -ieq '-Command'
+            })
+            if (
+                $CommandIndexes.Count -ne 1 -or
+                $CommandIndexes[0] -ne $OuterParts.Count - 2
+            ) {
+                return @()
+            }
+            for ($Index = 1; $Index -lt $CommandIndexes[0]; $Index++) {
+                if (-not $OuterParts[$Index].StartsWith('-')) { return @() }
+            }
+            $Command = $OuterParts[$CommandIndexes[0] + 1]
         }
-        for ($Index = 1; $Index -lt $CommandIndexes[0]; $Index++) {
-            if (-not $OuterParts[$Index].StartsWith('-')) { return @() }
-        }
-        $Command = $OuterParts[$CommandIndexes[0] + 1]
     }
     $InnerAst = Get-PilotSingleCommandAst -Command $Command
     if ($null -eq $InnerAst) { return @() }

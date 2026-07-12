@@ -177,6 +177,16 @@ Write-Output (Test-PilotProcessEvidence -Case 7 -EventsPath $env:PILOT_EVENTS)
         )
         self.assertTrue(self.evaluate_diagnosis(pwsh, RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT))
 
+    def test_accepts_direct_absolute_python_in_retained_codex_envelope(self) -> None:
+        direct_python = RETAINED_CODEX_CACHE_DIAGNOSIS_COMMAND.replace(
+            "& 'C:\\Users\\kimse\\AppData\\Local\\Python\\bin\\python.exe'",
+            "C:\\Users\\kimse\\AppData\\Local\\Python\\bin\\python.exe",
+        )
+
+        self.assertTrue(
+            self.evaluate_diagnosis(direct_python, RETAINED_CODEX_CACHE_DIAGNOSIS_OUTPUT)
+        )
+
     def test_rejects_hidden_legacy_and_unsafe_diagnosis_variants(self) -> None:
         legacy = (
             "python -c \"from cache import Cache;import json;c=Cache();"
