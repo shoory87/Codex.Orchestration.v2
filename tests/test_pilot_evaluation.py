@@ -93,6 +93,31 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
             self.assertIn("Do not run git add, git commit, or git reset.", prompt)
         self.assertIn('Use "old" then "new" in the unittest.', case_seven)
 
+    def test_full_matrix_prompts_disclose_their_exact_evidence_contracts(self) -> None:
+        prompts = {
+            number: ROOT.joinpath("tests", "pilot-prompts", f"{number:02d}-{name}.txt").read_text(
+                encoding="utf-8"
+            )
+            for number, name in (
+                (2, "log-summary"),
+                (4, "test-fix"),
+                (5, "multi-file"),
+                (6, "refactor"),
+                (8, "high-risk-review"),
+            )
+        }
+
+        self.assertIn('git log --reverse --format="%h %s"', prompts[2])
+        self.assertIn('Worktree is clean.', prompts[2])
+        self.assertIn("Do not add an `if __name__` runner block.", prompts[4])
+        self.assertIn("before the required red run", prompts[4])
+        self.assertIn("Every test method must call `total_value`", prompts[5])
+        self.assertIn("subtotal_with_tax", prompts[6])
+        self.assertIn("subtotal_with_discount", prompts[6])
+        self.assertIn("dict[str, int]", prompts[8])
+        self.assertIn('raise ValueError("...")', prompts[8])
+        self.assertIn("literal expected state tuple", prompts[8])
+
     def test_all_cases_persist_successful_semantic_validation(self) -> None:
         result = self.run_runner(
             "-Mode",
