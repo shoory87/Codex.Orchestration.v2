@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "stage": "initial_plan",
+  "status": "completed",
+  "objective": "Add supervised contracts",
+  "exclusions": ["Do not change legacy behavior"],
+  "success_criteria": ["All canonical payloads validate"],
+  "research_questions": ["Which files define the current contract?"],
+  "risks": ["Schema drift"],
+  "research_scope": "local",
+  "runner_brief": {
+    "questions": ["Find authoritative contract definitions"],
+    "requested_evidence": ["Repository file references"]
+  }
+}

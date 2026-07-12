@@ -1,0 +1,8 @@
+{
+  "initial_plan": {"fixture": "canonical/initial_plan.json", "schema": "initial-plan-v1.schema.json", "schema_id": "urn:codex-orchestration:initial_plan:v1", "sha256": "8f133fabf7c12b11c005e3c386719dc87c6e43a8f3a7a88395fadfb4202f71df"},
+  "research": {"fixture": "canonical/research.json", "schema": "runner-research-v1.schema.json", "schema_id": "urn:codex-orchestration:research:v1", "sha256": "c839a04a2a4e26d8af8a0ccf415016b19aef582e9013e2471b8f701f84087c76"},
+  "implementation_plan": {"fixture": "canonical/implementation_plan.json", "schema": "implementation-plan-v1.schema.json", "schema_id": "urn:codex-orchestration:implementation_plan:v1", "sha256": "be4ce7483ffa6d04991905b32c282b8d29cb5a43ad1b6d56ca18a3cf6c9e2507"},
+  "worker_result": {"fixture": "canonical/worker_result.json", "schema": "worker-result-v1.schema.json", "schema_id": "urn:codex-orchestration:worker_result:v1", "sha256": "a1eecdc7dab29549c2d94bd2e95cbbe0fe5da4a66ff91e45ac240fce0aafd838"},
+  "reviewer_result": {"fixture": "canonical/reviewer_result.json", "schema": "reviewer-result-v1.schema.json", "schema_id": "urn:codex-orchestration:reviewer_result:v1", "sha256": "6fcf89c6cb16a8519307a78d0de30ab413984f49913cfe6a54c551e214b386c9"},
+  "final_report": {"fixture": "canonical/final_report.json", "schema": "final-report-v1.schema.json", "schema_id": "urn:codex-orchestration:final_report:v1", "sha256": "35924e73b911b6029ca8351909163caf25495c30fa0b332d76e45e449594586e"}
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codex-orchestration:reviewer_result:v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "stage", "status", "verdict", "summary", "findings", "required_fixes", "validation_gaps", "verified_evidence"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "stage": {"const": "reviewer_result"},
+    "status": {"const": "completed"},
+    "verdict": {"enum": ["approved", "changes_required"]},
+    "summary": {"type": "string", "minLength": 1},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["severity", "path", "message"],
+        "properties": {
+          "severity": {"enum": ["critical", "high", "medium", "low"]},
+          "path": {"type": ["string", "null"], "minLength": 1},
+          "message": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "required_fixes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "validation_gaps": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "verified_evidence": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["claim", "source"],
+        "properties": {
+          "claim": {"type": "string", "minLength": 1},
+          "source": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

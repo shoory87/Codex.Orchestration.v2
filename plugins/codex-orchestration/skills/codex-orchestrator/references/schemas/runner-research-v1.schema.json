@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codex-orchestration:research:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "stage", "status", "facts", "proposed_commands", "uncertainties", "risks"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "stage": {"const": "research"},
+    "status": {"enum": ["completed", "blocked"]},
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "evidence"],
+        "properties": {
+          "claim": {"type": "string", "minLength": 1},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "reference"],
+              "properties": {
+                "kind": {"enum": ["file", "git", "command"]},
+                "reference": {"type": "string", "minLength": 1}
+              }
+            }
+          }
+        }
+      }
+    },
+    "proposed_commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "purpose", "risk"],
+        "properties": {
+          "command": {"type": "string", "minLength": 1},
+          "purpose": {"type": "string", "minLength": 1},
+          "risk": {"enum": ["low", "medium", "high"]}
+        }
+      }
+    },
+    "uncertainties": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "risks": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}

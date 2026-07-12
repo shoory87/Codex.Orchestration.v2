@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codex-orchestration:final_report:v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "stage", "status", "user_summary", "changed_files", "verification_evidence", "risks", "next_actions"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "stage": {"const": "final_report"},
+    "status": {"enum": ["completed", "blocked"]},
+    "user_summary": {"type": "string", "minLength": 1},
+    "changed_files": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "verification_evidence": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["claim", "source_artifact", "confidence"],
+        "properties": {
+          "claim": {"type": "string", "minLength": 1},
+          "source_artifact": {"type": "string", "minLength": 1},
+          "confidence": {"enum": ["verified", "reported"]}
+        }
+      }
+    },
+    "risks": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "next_actions": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}
