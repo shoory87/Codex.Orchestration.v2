@@ -48,6 +48,12 @@ class WorkerInputs:
 
 
 @dataclass(frozen=True, slots=True)
+class RecoveryWorkerInputs:
+    worker_brief: WorkerBrief
+    required_fixes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewerInputs:
     review_brief: ReviewBrief
     worker_result: WorkerResult
@@ -72,6 +78,7 @@ class PromptDocument:
         | ResearchInputs
         | ImplementationInputs
         | WorkerInputs
+        | RecoveryWorkerInputs
         | ReviewerInputs
         | FinalInputs
     )
@@ -137,6 +144,30 @@ def reviewer_prompt(brief: ReviewBrief, result: WorkerResult) -> PromptText:
         OrchestrationStage.REVIEWER_ATTEMPT_1,
         1,
         "Independently review the worker result and return only the validated reviewer_result JSON contract.",
+        ReviewerInputs(brief, result),
+    )
+    return _canonical(document)
+
+
+def recovery_worker_prompt(brief: WorkerBrief, required_fixes: tuple[str, ...]) -> PromptText:
+    document = PromptDocument(
+        PROTOCOL,
+        RoleName.WORKER,
+        OrchestrationStage.WORKER_ATTEMPT_2,
+        2,
+        "Apply only the validated required fixes, then return the worker_result JSON contract.",
+        RecoveryWorkerInputs(brief, required_fixes),
+    )
+    return _canonical(document)
+
+
+def recovery_reviewer_prompt(brief: ReviewBrief, result: WorkerResult) -> PromptText:
+    document = PromptDocument(
+        PROTOCOL,
+        RoleName.REVIEWER,
+        OrchestrationStage.REVIEWER_ATTEMPT_2,
+        2,
+        "Independently adjudicate the corrected worker result and return the reviewer_result JSON contract.",
         ReviewerInputs(brief, result),
     )
     return _canonical(document)

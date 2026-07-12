@@ -25,6 +25,8 @@ from orchestration_prompts import (
     initial_prompt,
     research_prompt,
     reviewer_prompt,
+    recovery_reviewer_prompt,
+    recovery_worker_prompt,
     worker_prompt,
 )
 from orchestration_supervised_types import (
@@ -41,6 +43,7 @@ from orchestration_supervised_types import (
     OriginalTask,
     RawPayload,
     RecoveryRequired,
+    ReviewerRecoveryPending,
     ResearchPending,
     ReviewerPending,
     SessionFailure,
@@ -48,6 +51,7 @@ from orchestration_supervised_types import (
     SupervisedState,
     TerminalState,
     WorkerPending,
+    WorkerRecoveryPending,
 )
 
 
@@ -104,6 +108,24 @@ def dispatch(state: ActiveState) -> DispatchSpec:
                 ("review_brief", "worker_result"),
                 reviewer_prompt(plan.review_brief, worker),
             )
+        case WorkerRecoveryPending(implementation_plan=plan, latest_reviewer=reviewer):
+            return DispatchSpec(
+                RoleName.WORKER,
+                OrchestrationStage.WORKER_ATTEMPT_2,
+                AttemptNumber(2),
+                Stage.WORKER_RESULT,
+                ("worker_brief", "required_fixes"),
+                recovery_worker_prompt(plan.worker_brief, reviewer.required_fixes),
+            )
+        case ReviewerRecoveryPending(implementation_plan=plan, worker_result=worker):
+            return DispatchSpec(
+                RoleName.REVIEWER,
+                OrchestrationStage.REVIEWER_ATTEMPT_2,
+                AttemptNumber(2),
+                Stage.REVIEWER_RESULT,
+                ("review_brief", "worker_result"),
+                recovery_reviewer_prompt(plan.review_brief, worker),
+            )
         case FinalReportPending(
             implementation_plan=plan,
             latest_worker=worker,
@@ -130,6 +152,8 @@ def next_dispatch(state: SupervisedState) -> DispatchSpec | None:
             | ImplementationPlanPending()
             | WorkerPending()
             | ReviewerPending()
+            | WorkerRecoveryPending()
+            | ReviewerRecoveryPending()
             | FinalReportPending()
         ) as active:
             return dispatch(active)
@@ -171,6 +195,12 @@ def advance(state: ActiveState, result: StageResult) -> SupervisedState:
             return FailureState(spec.stage, FailureKind.BLOCKED, "worker blocked")
         case WorkerPending(), WorkerResult(status=WorkerStatus.FAILED):
             return FailureState(spec.stage, FailureKind.FAILED, "worker failed")
+        case WorkerRecoveryPending(implementation_plan=plan), WorkerResult(status=WorkerStatus.COMPLETED) as worker:
+            return ReviewerRecoveryPending(plan, worker)
+        case WorkerRecoveryPending(), WorkerResult(status=WorkerStatus.BLOCKED):
+            return FailureState(spec.stage, FailureKind.BLOCKED, "recovery worker blocked")
+        case WorkerRecoveryPending(), WorkerResult(status=WorkerStatus.FAILED):
+            return FailureState(spec.stage, FailureKind.FAILED, "recovery worker failed")
         case ReviewerPending(
             implementation_plan=plan,
             worker_result=worker,
@@ -181,6 +211,17 @@ def advance(state: ActiveState, result: StageResult) -> SupervisedState:
             worker_result=worker,
         ), ReviewerResult(verdict=ReviewerVerdict.CHANGES_REQUIRED) as reviewer:
             return RecoveryRequired(plan, worker, reviewer)
+        case ReviewerRecoveryPending(
+            implementation_plan=plan,
+            worker_result=worker,
+        ), ReviewerResult(verdict=ReviewerVerdict.APPROVED) as reviewer:
+            return FinalReportPending(plan, worker, reviewer)
+        case ReviewerRecoveryPending(), ReviewerResult(verdict=ReviewerVerdict.CHANGES_REQUIRED):
+            return FailureState(
+                spec.stage,
+                FailureKind.RECOVERY_EXHAUSTED,
+                "reviewer rejected the only correction attempt",
+            )
         case FinalReportPending(), FinalReport(status=PlanStatus.COMPLETED) as report:
             return Completed(report)
         case FinalReportPending(), FinalReport(status=PlanStatus.BLOCKED):
@@ -199,31 +240,27 @@ def _final_context(state: ActiveState) -> FinalContext | None:
             | ImplementationPlanPending()
             | WorkerPending()
             | ReviewerPending()
+            | WorkerRecoveryPending()
+            | ReviewerRecoveryPending()
         ):
             return None
         case unreachable:
             assert_never(unreachable)
 
 
+def recover(state: RecoveryRequired) -> WorkerRecoveryPending:
+    """Begin the sole correction cycle from an explicit recovery signal."""
+    return WorkerRecoveryPending(
+        state.implementation_plan,
+        state.latest_worker,
+        state.latest_reviewer,
+    )
+
+
 __all__ = [
-    "ActiveState",
-    "DispatchSpec",
-    "Completed",
-    "FailureKind",
-    "FailureState",
-    "FinalReportPending",
-    "ImplementationPlanPending",
-    "InitialPlanPending",
-    "OrchestrationStage",
-    "RawPayload",
-    "RecoveryRequired",
-    "ResearchPending",
-    "ReviewerPending",
-    "SessionFailure",
-    "SupervisedState",
-    "WorkerPending",
-    "advance",
-    "dispatch",
-    "next_dispatch",
-    "start",
+    "ActiveState", "DispatchSpec", "Completed", "FailureKind", "FailureState",
+    "FinalReportPending", "ImplementationPlanPending", "InitialPlanPending",
+    "OrchestrationStage", "RawPayload", "RecoveryRequired", "ResearchPending",
+    "ReviewerPending", "SessionFailure", "SupervisedState", "WorkerPending",
+    "WorkerRecoveryPending", "ReviewerRecoveryPending", "advance", "dispatch", "next_dispatch", "recover", "start",
 ]

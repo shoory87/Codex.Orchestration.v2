@@ -32,6 +32,8 @@ class OrchestrationStage(StrEnum):
     IMPLEMENTATION_PLAN = "implementation_plan"
     WORKER_ATTEMPT_1 = "worker_attempt_1"
     REVIEWER_ATTEMPT_1 = "reviewer_attempt_1"
+    WORKER_ATTEMPT_2 = "worker_attempt_2"
+    REVIEWER_ATTEMPT_2 = "reviewer_attempt_2"
     FINAL_REPORT = "final_report"
 
 
@@ -42,6 +44,7 @@ class FailureKind(StrEnum):
     BLOCKED = "blocked"
     FAILED = "failed"
     SESSION_FAILURE = "session_failure"
+    RECOVERY_EXHAUSTED = "recovery_exhausted"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +116,19 @@ class RecoveryRequired:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkerRecoveryPending:
+    implementation_plan: ImplementationPlan
+    latest_worker: WorkerResult
+    latest_reviewer: ReviewerResult
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewerRecoveryPending:
+    implementation_plan: ImplementationPlan
+    worker_result: WorkerResult
+
+
+@dataclass(frozen=True, slots=True)
 class FailureState:
     stage: OrchestrationStage
     kind: FailureKind
@@ -125,6 +141,8 @@ ActiveState: TypeAlias = (
     | ImplementationPlanPending
     | WorkerPending
     | ReviewerPending
+    | WorkerRecoveryPending
+    | ReviewerRecoveryPending
     | FinalReportPending
 )
 TerminalState: TypeAlias = Completed | RecoveryRequired | FailureState
