@@ -8,7 +8,7 @@ from pathlib import Path
 
 def case_number(prompt: str) -> int:
     markers = {
-        1: "five pilot boundaries",
+        1: "six pilot boundaries",
         2: "Inspect git log and git status",
         3: "work/case-03/greeting.py",
         4: "Inside work/case-04",

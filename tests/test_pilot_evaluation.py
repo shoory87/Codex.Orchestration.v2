@@ -1,12 +1,46 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
-from tests.pilot_evaluation_test_support import BOUNDARIES, PilotEvaluationTestCase
+from tests.pilot_evaluation_test_support import BOUNDARIES, ROOT, PilotEvaluationTestCase
 
 
 class PilotEvaluationTests(PilotEvaluationTestCase):
+    def test_case_one_contract_tracks_readme_fixture_and_prompt(self) -> None:
+        readme = ROOT.joinpath("README.md").read_text(encoding="utf-8")
+        pilot_boundaries = readme.split("## Pilot boundaries\n", maxsplit=1)[1]
+        expected = tuple(
+            line.removeprefix("- ")
+            for line in pilot_boundaries.splitlines()
+            if line.startswith("- ")
+        )
+
+        self.assertEqual(BOUNDARIES, expected)
+        prompt = ROOT.joinpath("tests", "pilot-prompts", "01-query.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("the six pilot boundaries", prompt)
+
+    def test_injects_host_python_path_into_python_case_prompts(self) -> None:
+        result = self.run_runner("-Mode", "all", "-Cases", "3", "-RunId", "python-path")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = str(Path(sys.executable).resolve())
+        for row in self.read_rows("python-path"):
+            case_directory = Path(row["final"]).parent
+            prompt_path = (
+                case_directory / "captured-prompt.txt"
+                if row["mode"] == "baseline"
+                else case_directory / "dispatch-01-worker" / "captured-prompt.txt"
+            )
+            prompt = prompt_path.read_text(encoding="utf-8")
+            self.assertIn(
+                f'Use the literal executable "{expected}" for every required Python command.',
+                prompt,
+            )
+
     def test_all_cases_persist_successful_semantic_validation(self) -> None:
         result = self.run_runner(
             "-Mode",

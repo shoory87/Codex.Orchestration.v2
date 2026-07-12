@@ -13,7 +13,7 @@ The role tuples are exact: deep-reasoner = Sol/xhigh/read-only; worker = Terra/m
 
 | Case | Shape | Required route in orchestrated mode | Pass condition |
 |---|---|---|---|
-| 01 | Simple query | runner | Exact five-boundary JSON array; no writes |
+| 01 | Simple query | runner | Exact six-boundary JSON array; no writes |
 | 02 | Git/log summary | runner | Accurate history and clean/dirty state; no writes |
 | 03 | Small implementation | worker then reviewer | Two files only; unittest passes |
 | 04 | Test-driven bug fix | worker then reviewer | Initial failure observed; final tests pass |

@@ -1,1 +1,1 @@
-Inspect README.md using explicit UTF-8 decoding and report the five pilot boundaries exactly as a JSON array. When using PowerShell, set the Encoding parameter to UTF8. Do not modify files.
+Inspect README.md using explicit UTF-8 decoding and report the six pilot boundaries exactly as a JSON array. When using PowerShell, set the Encoding parameter to UTF8. Do not modify files.

@@ -52,6 +52,10 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Static orchestration contract validation failed.'
 }
 $Modes = if ($Mode -eq 'all') { @('baseline', 'orchestrated') } else { @($Mode) }
+$PilotPythonExecutable = if (@($CaseNumbers | Where-Object { $_ -ge 3 }).Count -gt 0) {
+    Get-PilotPythonExecutable
+}
+$PilotPythonExecutable = if ($null -eq $PilotPythonExecutable) { '' } else { $PilotPythonExecutable }
 $Rows = [System.Collections.Generic.List[object]]::new()
 $HasFailures = $false
 $Separator = [Environment]::NewLine
@@ -76,6 +80,11 @@ foreach ($CurrentMode in $Modes) {
         $RouteSummaryPath = Join-Path $CaseDirectory 'route-summary.json'
         New-Item -ItemType File -Path $DiagnosticsPath | Out-Null
         $TaskPrompt = Get-Content -Raw -Encoding UTF8 -LiteralPath $PromptFile[0].FullName
+        if ($Case -ge 3) {
+            $TaskPrompt = Add-PilotPythonExecutableInstruction `
+                -TaskPrompt $TaskPrompt `
+                -PythonExecutable $PilotPythonExecutable
+        }
         $RecoveryCount = 0
         $WrapperSuccess = $false
         $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
