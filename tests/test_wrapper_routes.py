@@ -128,7 +128,10 @@ class WrapperRouteTests(WrapperTestCase):
         self.assertNotIn("stub diagnostic", events.decode("utf-8"))
         self.assertIn("stub diagnostic", Path(result["diagnostics"]).read_text(encoding="utf-8-sig"))
         reviewer_capture = self.read_role_capture(output / "dispatch-02-reviewer")
-        self.assertEqual(reviewer_capture["output_schema"], str(self.root / "schemas" / "reviewer-output.schema.json"))
+        self.assertEqual(
+            Path(reviewer_capture["output_schema"]).resolve(),
+            (self.root / "schemas" / "reviewer-output.schema.json").resolve(),
+        )
 
     def test_performs_exactly_one_successful_recovery_cycle(self) -> None:
         output = self.root / "work" / "recovery"

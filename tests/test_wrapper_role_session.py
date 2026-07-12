@@ -133,7 +133,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
 
         captured = self.read_role_capture(output)
         final = json.loads(Path(payload["result"]["final"]).read_text(encoding="utf-8"))
-        self.assertEqual(captured["output_schema"], str(schema))
+        self.assertEqual(Path(captured["output_schema"]).resolve(), schema.resolve())
         self.assertEqual(final["verdict"], "approved")
 
     def test_keeps_stderr_out_of_json_events(self) -> None:
