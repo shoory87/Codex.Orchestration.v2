@@ -16,7 +16,7 @@
 - `worker` is the only role allowed to modify source files.
 - Role sessions run sequentially; never overlap writers.
 - Temporarily remove `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`, `CODEX_THREAD_ID`, and `CODEX_PERMISSION_PROFILE` only for the child invocation, restoring them in `finally`.
-- Pass `--ignore-user-config`, `--strict-config`, `--color never`, explicit model, explicit sandbox, and explicit reasoning effort to every role session.
+- Pass `--strict-config`, `--color never`, explicit model, explicit sandbox, and explicit reasoning effort to every role session. The wrapper retains the user's active Codex configuration so Windows can enforce the requested worker `workspace-write` sandbox.
 - Do not add external Python or PowerShell packages; the user approved standard-library `unittest` because `uv`, pytest, ruff, and basedpyright are unavailable.
 - Do not push, open a pull request, deploy, or install the pilot globally.
 

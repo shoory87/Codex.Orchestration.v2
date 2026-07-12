@@ -116,28 +116,51 @@ def main() -> int:
     workspace = Path(option_value(arguments, "--cd"))
     final_path = Path(option_value(arguments, "--output-last-message"))
     final_path.parent.mkdir(parents=True, exist_ok=True)
-    is_role_session = "--ignore-user-config" in arguments
+    requested_model = option_value(arguments, "--model") if "--model" in arguments else ""
+    requested_effort = reasoning_effort(arguments)
+    requested_sandbox = option_value(arguments, "--sandbox") if "--sandbox" in arguments else ""
+    requested_tuple = (requested_model, requested_effort, requested_sandbox)
+    role = (
+        next(
+            (
+                name
+                for name, configured_tuple in MODEL_BY_ROLE.items()
+                if configured_tuple == requested_tuple
+            ),
+            "",
+        )
+        if "--strict-config" in arguments
+        else ""
+    )
+    is_role_session = bool(role)
+    user_config = Path(os.environ["CODEX_HOME"]) / "config.toml"
+    user_config_text = user_config.read_text(encoding="utf-8") if user_config.is_file() else ""
+    user_config_loaded = (
+        "--ignore-user-config" not in arguments
+        and "[windows]" in user_config_text
+        and 'sandbox = "elevated"' in user_config_text
+    )
+    effective_sandbox = requested_sandbox
+    if (
+        os.environ.get("PILOT_STUB_SIMULATE_WINDOWS_SANDBOX") == "1"
+        and requested_sandbox == "workspace-write"
+        and not user_config_loaded
+    ):
+        effective_sandbox = "read-only"
+    captured_invocation = {
+        "model": requested_model,
+        "reasoning_effort": requested_effort,
+        "sandbox": requested_sandbox,
+        "role_session": is_role_session,
+    }
+    if os.environ.get("PILOT_STUB_SIMULATE_WINDOWS_SANDBOX") == "1":
+        captured_invocation["effective_sandbox"] = effective_sandbox
+        captured_invocation["user_config_loaded"] = user_config_loaded
     final_path.parent.joinpath("captured-invocation.json").write_text(
-        json.dumps(
-            {
-                "model": option_value(arguments, "--model") if "--model" in arguments else "",
-                "reasoning_effort": reasoning_effort(arguments),
-                "sandbox": option_value(arguments, "--sandbox") if "--sandbox" in arguments else "",
-                "role_session": is_role_session,
-            }
-        ),
+        json.dumps(captured_invocation),
         encoding="utf-8",
     )
-    role = ""
     if is_role_session:
-        effort = reasoning_effort(arguments)
-        role = next(
-            name
-            for name, (model, configured_effort, sandbox) in MODEL_BY_ROLE.items()
-            if model == option_value(arguments, "--model")
-            and configured_effort == effort
-            and sandbox == option_value(arguments, "--sandbox")
-        )
         if role == "worker" and os.environ.get("PILOT_STUB_MUTATE_ROLE_CONTRACTS") == "1":
             mutate_role_contracts(workspace)
     if os.environ.get("PILOT_STUB_OMIT_FINAL") != "1":
@@ -178,10 +201,17 @@ def main() -> int:
         write_top_level_rollout(
             parent_id,
             workspace,
-            option_value(arguments, "--model"),
-            reasoning_effort(arguments),
-            option_value(arguments, "--sandbox"),
+            requested_model,
+            requested_effort,
+            effective_sandbox,
         )
+
+    if (
+        os.environ.get("PILOT_STUB_SIMULATE_WINDOWS_SANDBOX") == "1"
+        and role == "worker"
+        and effective_sandbox == "workspace-write"
+    ):
+        workspace.joinpath("worker-write-probe.txt").write_text("worker write allowed\n", encoding="utf-8")
 
     if not is_role_session or role == "worker":
         write_case_workspace(prompt, workspace)

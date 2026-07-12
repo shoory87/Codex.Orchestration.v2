@@ -78,7 +78,6 @@ function Invoke-CodexRoleSession {
         '--cd', $WorkspacePath,
         '--skip-git-repo-check',
         '--json',
-        '--ignore-user-config',
         '--strict-config',
         '--color', 'never',
         '--model', $Contract.model,

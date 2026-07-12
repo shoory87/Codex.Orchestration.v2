@@ -29,7 +29,7 @@ The approved pilot therefore switches the execution mechanism, not the role cont
 - Python 3.14 standard library and `unittest` remain the approved test stack.
 - Every evaluation case runs in its own pristine local Git clone.
 - The wrapper temporarily removes Desktop-only Codex environment variables only inside the child invocation and restores the parent process environment in `finally`.
-- Role sessions receive `--ignore-user-config`, an explicit model, an explicit sandbox, and an explicit `model_reasoning_effort` override.
+- Role sessions retain the active user configuration and receive an explicit model, sandbox, and `model_reasoning_effort` override. This preserves the Windows sandbox setup needed for the worker's `workspace-write` role.
 - Role instructions are read from the isolated clone's `.codex/agents/<role>.toml` and embedded into the role prompt. No global trust entry is needed for the clone.
 
 ## Model routing

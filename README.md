@@ -8,6 +8,7 @@ Codex의 고성능 모델은 계획과 중요한 판단에 집중시키고, 일�
 - 사용자 전역 `~/.codex`는 변경하지 않습니다.
 - `$codex-orchestrator`를 명시적으로 호출할 때만 활성화됩니다.
 - 메인은 읽기 전용이며 `worker`만 소스 파일을 수정합니다.
+- Windows에서는 새 전역 설정을 만들지 않습니다. `worker`의 쓰기 권한은 기존 사용자 Codex의 Windows sandbox 설정을 활용하며, wrapper가 각 역할의 모델·추론 수준·sandbox를 명시하고 실제 실행 결과를 다시 확인합니다. 그래서 `worker`만 `workspace-write`이고 나머지 역할은 읽기 전용으로 유지됩니다.
 - 1차 파일럿은 hooks와 `AGENTS.md`를 사용하지 않습니다.
 
 ## Model routing

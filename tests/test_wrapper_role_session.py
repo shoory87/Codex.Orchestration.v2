@@ -59,7 +59,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
                 self.assertEqual(captured["model"], model)
                 self.assertEqual(captured["reasoning_effort"], effort)
                 self.assertEqual(captured["sandbox"], sandbox)
-                self.assertTrue(captured["ignore_user_config"])
+                self.assertFalse(captured["ignore_user_config"])
                 self.assertTrue(captured["strict_config"])
                 self.assertEqual(captured["color"], "never")
                 self.assertFalse(captured["environment"]["CODEX_INTERNAL_ORIGINATOR_OVERRIDE_PRESENT"])
