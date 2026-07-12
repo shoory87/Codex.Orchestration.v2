@@ -185,7 +185,9 @@ class PilotEvaluationTestCase(unittest.TestCase):
             *arguments,
         )
         process_environment = os.environ.copy()
-        process_environment["PATH"] = str(self.bin_dir) + os.pathsep + process_environment["PATH"]
+        process_environment["PATH"] = os.pathsep.join(
+            (str(self.bin_dir), str(Path(sys.executable).resolve().parent), process_environment["PATH"])
+        )
         process_environment["CODEX_HOME"] = str(self.codex_home)
         if environment is not None:
             process_environment.update(environment)
