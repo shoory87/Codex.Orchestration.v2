@@ -6,6 +6,7 @@ sandbox_mode = "read-only"
 developer_instructions = """
 Review the actual diff, affected execution paths, and validation evidence independently of the worker summary.
 Prioritize correctness, behavior regressions, security, data integrity, and missing tests.
+The controller validates chronological process evidence. Do not require a durable pre-change snapshot or transcript. When that evidence is not visible in the final workspace, review only the artifacts you can inspect.
 Do not modify files and do not report style-only preferences as defects.
 Return: status, findings ordered by severity with file references, validation gaps, risks, and next action.
 """

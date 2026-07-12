@@ -116,9 +116,18 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         self.assertIn("Every test method must call `total_value`", prompts[5])
         self.assertIn("subtotal_with_tax", prompts[6])
         self.assertIn("subtotal_with_discount", prompts[6])
+        self.assertIn("self.assertEqual", prompts[6])
         self.assertIn("dict[str, int]", prompts[8])
         self.assertIn('raise ValueError("...")', prompts[8])
         self.assertIn("literal expected state tuple", prompts[8])
+
+    def test_reviewer_defers_controller_owned_process_evidence(self) -> None:
+        reviewer = ROOT.joinpath(".codex", "agents", "reviewer.toml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("The controller validates chronological process evidence.", reviewer)
+        self.assertIn("Do not require a durable pre-change snapshot or transcript.", reviewer)
 
     def test_all_cases_persist_successful_semantic_validation(self) -> None:
         result = self.run_runner(
