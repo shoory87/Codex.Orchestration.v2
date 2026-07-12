@@ -133,6 +133,17 @@ def main() -> int:
         else ""
     )
     is_role_session = bool(role)
+    if (
+        os.environ.get("PILOT_STUB_CAPTURE_INITIAL_CASE_SEVEN") == "1"
+        and is_role_session
+        and role == "deep-reasoner"
+    ):
+        cache_path = workspace / "work" / "case-07" / "cache.py"
+        capture = cache_path.read_text(encoding="utf-8") if cache_path.is_file() else ""
+        final_path.parent.joinpath("captured-initial-case-seven.txt").write_text(
+            capture,
+            encoding="utf-8",
+        )
     user_config = Path(os.environ["CODEX_HOME"]) / "config.toml"
     user_config_text = user_config.read_text(encoding="utf-8") if user_config.is_file() else ""
     user_config_loaded = (

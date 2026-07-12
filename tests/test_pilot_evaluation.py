@@ -40,6 +40,44 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
                 f'Use the literal executable "{expected}" for every required Python command.',
                 prompt,
             )
+            self.assertIn(
+                "The evaluator intentionally collects ignored work/case-* artifacts.",
+                prompt,
+            )
+
+    def test_preprovisions_stale_cache_for_deep_researcher(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "orchestrated",
+            "-Cases",
+            "7",
+            "-RunId",
+            "preprovisioned-cache",
+            environment={"PILOT_STUB_CAPTURE_INITIAL_CASE_SEVEN": "1"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        capture = self.result_dir("preprovisioned-cache").joinpath(
+            "orchestrated-07-root-cause",
+            "dispatch-01-deep-reasoner",
+            "captured-initial-case-seven.txt",
+        )
+        source = capture.read_text(encoding="utf-8")
+        self.assertIn("class Cache:", source)
+        self.assertNotIn("self._cache.pop", source)
+
+    def test_case_seven_prompt_declares_the_preprovisioned_fixture(self) -> None:
+        prompt = ROOT.joinpath("tests", "pilot-prompts", "07-root-cause.txt").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("A stale cache fixture is pre-provisioned", prompt)
+
+    def test_case_one_windows_boundary_is_concise(self) -> None:
+        self.assertEqual(
+            BOUNDARIES[4],
+            "Windows에서는 새 전역 설정을 만들지 않으며, `worker`만 기존 Windows sandbox 설정으로 `workspace-write`를 사용합니다.",
+        )
 
     def test_implementation_prompts_state_static_and_git_constraints(self) -> None:
         case_three = ROOT.joinpath("tests", "pilot-prompts", "03-small-implementation.txt").read_text(

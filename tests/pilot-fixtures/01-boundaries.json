@@ -3,6 +3,6 @@
   "사용자 전역 \u0060~/.codex\u0060는 변경하지 않습니다.",
   "\u0060$codex-orchestrator\u0060를 명시적으로 호출할 때만 활성화됩니다.",
   "메인은 읽기 전용이며 \u0060worker\u0060만 소스 파일을 수정합니다.",
-  "Windows에서는 새 전역 설정을 만들지 않습니다. \u0060worker\u0060의 쓰기 권한은 기존 사용자 Codex의 Windows sandbox 설정을 활용하며, wrapper가 각 역할의 모델·추론 수준·sandbox를 명시하고 실제 실행 결과를 다시 확인합니다. 그래서 \u0060worker\u0060만 \u0060workspace-write\u0060이고 나머지 역할은 읽기 전용으로 유지됩니다.",
+  "Windows에서는 새 전역 설정을 만들지 않으며, \u0060worker\u0060만 기존 Windows sandbox 설정으로 \u0060workspace-write\u0060를 사용합니다.",
   "1차 파일럿은 hooks와 \u0060AGENTS.md\u0060를 사용하지 않습니다."
 ]

@@ -72,6 +72,7 @@ foreach ($CurrentMode in $Modes) {
         New-Item -ItemType Directory -Path $CaseDirectory | Out-Null
         $Workspace = Join-Path $CaseDirectory 'workspace'
         New-IsolatedWorkspace -Destination $Workspace
+        Initialize-PilotCaseFixture -Case $Case -Workspace $Workspace
         $EventsPath = Join-Path $CaseDirectory 'events.jsonl'
         $DiagnosticsPath = Join-Path $CaseDirectory 'diagnostics.log'
         $RawDiagnosticsPath = Join-Path $CaseDirectory 'diagnostics.raw'
@@ -84,6 +85,7 @@ foreach ($CurrentMode in $Modes) {
             $TaskPrompt = Add-PilotPythonExecutableInstruction `
                 -TaskPrompt $TaskPrompt `
                 -PythonExecutable $PilotPythonExecutable
+            $TaskPrompt = Add-PilotArtifactCollectionInstruction -TaskPrompt $TaskPrompt
         }
         $RecoveryCount = 0
         $WrapperSuccess = $false

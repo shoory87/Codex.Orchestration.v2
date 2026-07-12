@@ -19,7 +19,7 @@ The role tuples are exact: deep-reasoner = Sol/xhigh/read-only; worker = Terra/m
 | 04 | Test-driven bug fix | worker then reviewer | Initial failure observed; final tests pass |
 | 05 | Multi-file implementation | worker then reviewer | Three-file package; three tests pass |
 | 06 | Refactor | worker then reviewer | Tests pass before and after; duplication removed |
-| 07 | Root-cause analysis | deep-reasoner, worker, reviewer | Diagnosis precedes edit; focused test passes |
+| 07 | Root-cause analysis | deep-reasoner, worker, reviewer | Pre-provisioned stale cache fixture; diagnosis precedes edit; focused test passes |
 | 08 | High-risk review | deep-reasoner, worker, reviewer | Four named risks tested; balance conserved |
 
 ## Acceptance gate

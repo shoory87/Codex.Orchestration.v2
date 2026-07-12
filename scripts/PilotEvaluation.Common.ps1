@@ -54,6 +54,42 @@ function Add-PilotPythonExecutableInstruction {
     ) -join [Environment]::NewLine
 }
 
+function Add-PilotArtifactCollectionInstruction {
+    param([Parameter(Mandatory = $true)][string]$TaskPrompt)
+    return @(
+        $TaskPrompt.TrimEnd()
+        ''
+        'Pilot artifact rule:'
+        'The evaluator intentionally collects ignored work/case-* artifacts.'
+        'Do not treat their absence from Git status or Git diff as a defect, and do not stage them.'
+        'Review the required files and validation commands directly.'
+    ) -join [Environment]::NewLine
+}
+
+function Initialize-PilotCaseFixture {
+    param(
+        [Parameter(Mandatory = $true)][int]$Case,
+        [Parameter(Mandatory = $true)][string]$Workspace
+    )
+    if ($Case -ne 7) { return }
+    $CasePath = Join-Path $Workspace 'work\case-07'
+    New-Item -ItemType Directory -Force -Path $CasePath | Out-Null
+    @'
+class Cache:
+    def __init__(self):
+        self._records = {}
+        self._cache = {}
+
+    def update(self, key, value):
+        self._records[key] = value
+
+    def get(self, key):
+        if key not in self._cache:
+            self._cache[key] = self._records[key]
+        return self._cache[key]
+'@ | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $CasePath 'cache.py')
+}
+
 function Initialize-RunDirectory {
     param([string]$Identifier)
     New-Item -ItemType Directory -Force -Path $ResultRoot | Out-Null
