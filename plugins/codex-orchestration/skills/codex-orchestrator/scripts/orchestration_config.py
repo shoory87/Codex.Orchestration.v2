@@ -28,6 +28,13 @@ class RoleName(StrEnum):
     REVIEWER = "reviewer"
 
 
+class ConfigResolutionPolicy(StrEnum):
+    """Supported override-source selection policies."""
+
+    LAYERED = "layered"
+    LEGACY_SINGLE_OVERRIDE = "legacy-single-override"
+
+
 @dataclass(frozen=True, slots=True)
 class RoleConfig:
     """One fully resolved role contract."""
@@ -101,16 +108,31 @@ class ConfigValidationError(Exception):
         return f"invalid {self.source} role config at {self.location}: {self.reason}"
 
 
-def load_role_catalog(workspace: Path, explicit_config: Path | None = None) -> RoleCatalog:
+def load_role_catalog(
+    workspace: Path,
+    explicit_config: Path | None = None,
+    policy: ConfigResolutionPolicy = ConfigResolutionPolicy.LAYERED,
+) -> RoleCatalog:
     """Resolve packaged, workspace, and explicit layers into one frozen snapshot."""
     roles = _parse_defaults(_read_toml(DEFAULT_CONFIG, "packaged"))
     workspace_config = workspace / ".codex-orchestration.toml"
-    if workspace_config.exists():
-        _apply_override(roles, _read_toml(workspace_config, "workspace"), "workspace")
-    if explicit_config is not None:
-        if not explicit_config.is_file():
-            raise ConfigFileNotFoundError(source="explicit", path=explicit_config)
-        _apply_override(roles, _read_toml(explicit_config, "explicit"), "explicit")
+    match policy:
+        case ConfigResolutionPolicy.LAYERED:
+            if workspace_config.exists():
+                _apply_override(roles, _read_toml(workspace_config, "workspace"), "workspace")
+            if explicit_config is not None:
+                if not explicit_config.is_file():
+                    raise ConfigFileNotFoundError(source="explicit", path=explicit_config)
+                _apply_override(roles, _read_toml(explicit_config, "explicit"), "explicit")
+        case ConfigResolutionPolicy.LEGACY_SINGLE_OVERRIDE:
+            selected = explicit_config if explicit_config is not None else workspace_config
+            source = "explicit" if explicit_config is not None else "workspace"
+            if explicit_config is not None and not selected.is_file():
+                raise ConfigFileNotFoundError(source=source, path=selected)
+            if selected.is_file():
+                _apply_override(roles, _read_toml(selected, source), source)
+        case unreachable:
+            assert_never(unreachable)
     _validate_permissions(roles)
     return RoleCatalog(
         deep_reasoner=roles[RoleName.DEEP_REASONER],

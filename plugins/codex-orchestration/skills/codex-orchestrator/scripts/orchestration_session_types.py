@@ -33,6 +33,13 @@ class SessionOutcome(StrEnum):
     PROCESS_TIMEOUT = "process_timeout"
 
 
+class PromptProfile(StrEnum):
+    """Prompt serialization selected by a route compatibility contract."""
+
+    CANONICAL = "canonical"
+    POWERSHELL_LEGACY = "powershell-legacy"
+
+
 @dataclass(frozen=True, slots=True)
 class CodexExecutable:
     """Executable command plus an optional deterministic launcher prefix."""
@@ -55,6 +62,7 @@ class SessionRequest:
     output_schema: SchemaPath | None = None
     previous_completed_at: TimestampText | None = None
     timeout_seconds: float | None = None
+    prompt_profile: PromptProfile = PromptProfile.CANONICAL
 
     def __post_init__(self) -> None:
         if self.timeout_seconds is not None and (

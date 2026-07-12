@@ -9,11 +9,13 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import assert_never
 
 from orchestration_session_types import (
     SessionRequest,
     SessionStdoutError,
     ThreadId,
+    PromptProfile,
 )
 
 
@@ -105,15 +107,28 @@ def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str]:
 def build_prompt(request: SessionRequest) -> str:
     """Compose immutable role instructions with bounded stage input."""
     context = str(request.context) if str(request.context).strip() else "None."
-    return "\n".join(
-        (
-            "Do not spawn or use subagents. Act only as the requested role.",
-            request.role.developer_instructions,
-            "",
-            f"Stage: {request.stage}",
-            "Stage task:", str(request.task), "", "Stage context:", context,
-        )
-    )
+    match request.prompt_profile:
+        case PromptProfile.CANONICAL:
+            return "\n".join(
+                (
+                    "Do not spawn or use subagents. Act only as the requested role.",
+                    request.role.developer_instructions,
+                    "",
+                    f"Stage: {request.stage}",
+                    "Stage task:", str(request.task), "", "Stage context:", context,
+                )
+            )
+        case PromptProfile.POWERSHELL_LEGACY:
+            return "\n".join(
+                (
+                    "Do not spawn or use subagents. Act only as the requested role.",
+                    request.role.developer_instructions,
+                    "",
+                    "Original task:", str(request.task), "", "Upstream context:", context,
+                )
+            ) + "\n"
+        case unreachable:
+            assert_never(unreachable)
 
 
 def stdout_thread(stdout: str) -> ThreadId:
