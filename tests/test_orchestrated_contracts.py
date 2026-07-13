@@ -231,6 +231,15 @@ class SemanticMutationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ContractError, "verdict_consistency"):
                     parse_payload(_json(data), Stage.REVIEWER_RESULT)
 
+    def test_approved_reviewer_cannot_hide_blocking_findings(self) -> None:
+        # Given: an approval carrying a critical finding but no required fix.
+        data = json.loads(_fixture(Stage.REVIEWER_RESULT))
+        data["findings"] = [{"severity": "critical", "path": "src/main.py", "message": "blocked"}]
+
+        # When/Then: blocking severity is incompatible with approval.
+        with self.assertRaisesRegex(ContractError, "verdict_consistency"):
+            parse_payload(_json(data), Stage.REVIEWER_RESULT)
+
     def test_malformed_json_and_invalid_utf8_have_stable_errors(self) -> None:
         # Given: malformed JSON and non-UTF-8 bytes.
         cases = (("{" , "invalid_json"), (b"\xff", "invalid_utf8"))

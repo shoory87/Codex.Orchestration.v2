@@ -83,7 +83,7 @@ class CopiedPluginCase(unittest.TestCase):
     ) -> None:
         payload = json.loads(completed.stdout)
         failure = "user cancellation" if exit_code == 130 else "internal controller failure"
-        expected = {"route_version": 1, "success": False, "exit_code": exit_code, "output_directory": str(output.resolve()), "final": str(output.resolve() / "final.txt"), "manifest": str(output.resolve() / "run-manifest.json"), "failure": failure, "dispatches": []}
+        expected = {"route_version": "orchestrated-v1", "success": False, "exit_code": exit_code, "output_directory": str(output.resolve()), "final": str(output.resolve() / "final.txt"), "manifest": str(output.resolve() / "run-manifest.json"), "failure": failure, "dispatches": []}
         self.assertEqual(completed.returncode, exit_code, completed.stderr)
         self.assertEqual(completed.stdout, json.dumps(expected, separators=(",", ":")) + "\n")
         self.assertEqual(completed.stderr, "")

@@ -221,6 +221,17 @@ class PluginRuntimeBatchSecurityTests(CopiedPluginCase):
         self.assertEqual(Path(quoted.command).resolve(), Path(sys.executable).resolve())
         self.assertEqual(quoted.prefix, (str(script),))
 
+    @unittest.skipUnless(os.name == "nt", "Windows launcher boundary regression")
+    def test_non_native_path_launcher_is_rejected_before_invocation(self) -> None:
+        # Given: PATH resolves Codex to a PowerShell script rather than a native binary.
+        launcher = self.root / "codex.ps1"
+        launcher.write_text("Write-Output unsafe\n", encoding="utf-8")
+
+        # When/Then: resolution fails closed instead of returning a shell-host path.
+        with patch("orchestration_executable.shutil.which", return_value=str(launcher)):
+            with self.assertRaises(ExecutableResolutionError):
+                resolve_codex_executable()
+
     @unittest.skipUnless(os.name == "nt", "Windows batch boundary regression")
     def test_public_role_config_values_remain_data_at_batch_boundary(self) -> None:
         self.root.joinpath("codex.exe").unlink()

@@ -18,7 +18,7 @@ class RunDirectoryError(Exception):
 
 
 def prepare_run_directory(workspace: Path, requested: Path) -> Path:
-    """Claim an absent or existing-empty directory outside the workspace."""
+    """Create and claim an absent directory outside the workspace."""
     try:
         resolved_workspace = workspace.resolve(strict=True)
         resolved_output = requested.resolve(strict=requested.exists())
@@ -31,12 +31,11 @@ def prepare_run_directory(workspace: Path, requested: Path) -> Path:
     _reject_reparse_chain(requested)
     try:
         if requested.exists():
-            if not requested.is_dir():
-                raise RunDirectoryError(requested, "destination must be a directory")
-            if any(requested.iterdir()):
-                raise RunDirectoryError(requested, "destination must be empty")
+            raise RunDirectoryError(requested, "destination must be newly created")
         else:
             requested.mkdir()
+    except FileExistsError as error:
+        raise RunDirectoryError(requested, "destination must be newly created") from error
     except OSError as error:
         raise RunDirectoryError(requested, str(error)) from error
     return requested.resolve(strict=True)

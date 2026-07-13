@@ -11,6 +11,7 @@ from typing import Final
 
 
 MINIMUM_PYTHON: Final = (3, 11)
+ORCHESTRATED_ROUTE_VERSION: Final = "orchestrated-v1"
 ROUTES: Final = (
     "runner",
     "worker,reviewer",
@@ -40,7 +41,7 @@ class CliInputs:
 
 @dataclass(frozen=True, slots=True)
 class TerminalFailure:
-    route_version: int
+    route_version: str
     success: bool
     exit_code: int
     output_directory: str
@@ -52,7 +53,7 @@ class TerminalFailure:
 
 def _terminal_failure(exit_code: int, output: Path, failure: str) -> str:
     summary = TerminalFailure(
-        1,
+        ORCHESTRATED_ROUTE_VERSION,
         False,
         exit_code,
         str(output),

@@ -151,6 +151,18 @@ class OrchestratedControllerTests(unittest.TestCase):
         self.assertEqual(stale_result.exit_code, EXIT_SAFETY)
         self.assertEqual(stale.joinpath("final.txt").read_text(encoding="utf-8"), "stale")
 
+    def test_preexisting_empty_destination_is_rejected_without_claiming_it(self) -> None:
+        # Given: an external destination that already exists but is empty.
+        preexisting = self.root / "preexisting-empty-run"
+        preexisting.mkdir()
+
+        # When: the controller is asked to use that destination.
+        result = self.execute({}, output=preexisting)
+
+        # Then: exclusive ownership fails before any controller artifact is written.
+        self.assertEqual(result.exit_code, EXIT_SAFETY)
+        self.assertEqual(tuple(preexisting.iterdir()), ())
+
     def test_symlink_alias_is_rejected_where_platform_permits(self) -> None:
         # Given: a filesystem alias to an otherwise external empty directory.
         target = self.root / "alias-target"

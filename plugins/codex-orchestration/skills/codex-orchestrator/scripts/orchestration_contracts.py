@@ -200,6 +200,11 @@ def _validate_reviewer(reviewer: ReviewerResult) -> None:
         case ReviewerVerdict.APPROVED:
             if reviewer.required_fixes:
                 raise ContractError("verdict_consistency", JsonPath("$.required_fixes"), "approved requires no fixes")
+            if any(finding.severity in (Severity.CRITICAL, Severity.HIGH) for finding in reviewer.findings):
+                raise ContractError(
+                    "verdict_consistency", JsonPath("$.findings"),
+                    "approved cannot contain critical or high findings",
+                )
         case ReviewerVerdict.CHANGES_REQUIRED:
             if not reviewer.required_fixes:
                 raise ContractError("verdict_consistency", JsonPath("$.required_fixes"), "changes require fixes")

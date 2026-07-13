@@ -42,8 +42,10 @@ def resolve_codex_executable() -> CodexExecutable:
     """Resolve Codex without placing user arguments in a command interpreter string."""
     resolved = shutil.which("codex") or "codex"
     launcher = Path(resolved)
-    if os.name != "nt" or launcher.suffix.lower() not in {".bat", ".cmd"}:
+    if os.name != "nt":
         return CodexExecutable(resolved, ())
+    if launcher.suffix.lower() not in {".bat", ".cmd"}:
+        return CodexExecutable(_native_transport(resolved, launcher), ())
     sibling = launcher.with_suffix(".exe")
     if sibling.is_file():
         return CodexExecutable(_native_transport(str(sibling), launcher), ())
