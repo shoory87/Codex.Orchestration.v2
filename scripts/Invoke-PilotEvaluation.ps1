@@ -94,6 +94,7 @@ $DispatchStarted = $false
 $RunDirectory = ''
 $WorkspaceRunDirectory = ''
 $SummaryPath = ''
+$PhaseDiagnosticsPath = ''
 $Rows = [System.Collections.Generic.List[object]]::new()
 $HasFailures = $false
 $CloneSafetyOk = $false
@@ -106,6 +107,9 @@ $RunRoots = New-PilotEvaluationRunRoots `
     -Identifier $RunId
 $RunDirectory = [string]$RunRoots.artifacts
 $WorkspaceRunDirectory = [string]$RunRoots.workspaces
+$PhaseDiagnosticsPath = Join-Path $RunDirectory 'phase-diagnostics.log'
+Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $PhaseDiagnosticsPath
+New-Item -ItemType File -Path $PhaseDiagnosticsPath | Out-Null
 $CodexHome = [Environment]::GetEnvironmentVariable('CODEX_HOME', 'Process')
 if ([string]::IsNullOrWhiteSpace($CodexHome)) {
     $CodexHome = Join-Path $HOME '.codex'
@@ -152,6 +156,7 @@ foreach ($CurrentMode in $Modes) {
         }
         $RecoveryCount = 0
         $WrapperSuccess = $false
+        $RouteLabel = 'direct'
         $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         $PreviousErrorActionPreference = $ErrorActionPreference
         if ($CurrentMode -eq 'baseline') {
@@ -165,6 +170,14 @@ foreach ($CurrentMode in $Modes) {
             try {
                 $ErrorActionPreference = 'Continue'
                 $DispatchStarted = $true
+                Add-PilotPhaseDiagnostic `
+                    -ArtifactRoot $RunDirectory `
+                    -Path $PhaseDiagnosticsPath `
+                    -Mode $CurrentMode `
+                    -CaseName $CaseName `
+                    -Route $RouteLabel `
+                    -Phase 'child-invocation-start' `
+                    -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds
                 $FullPrompt |
                     & $PilotCodexExecutable exec --cd $Workspace --skip-git-repo-check --json --output-last-message $FinalPath @ExtraArgs '-' 2> $RawDiagnosticsPath |
                     Set-Content -Encoding UTF8 -LiteralPath $EventsPath
@@ -173,15 +186,33 @@ foreach ($CurrentMode in $Modes) {
             finally {
                 $ErrorActionPreference = $PreviousErrorActionPreference
             }
+            Add-PilotPhaseDiagnostic `
+                -ArtifactRoot $RunDirectory `
+                -Path $PhaseDiagnosticsPath `
+                -Mode $CurrentMode `
+                -CaseName $CaseName `
+                -Route $RouteLabel `
+                -Phase 'child-invocation-complete' `
+                -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds `
+                -ExitCode ([string]$ExitCode)
             New-Item -ItemType File -Force -Path $TelemetryPath | Out-Null
         }
         else {
             $ExpectedRoute = @(Get-OrchestratedRoute -Case $Case)
+            $RouteLabel = $ExpectedRoute -join ','
             $WrapperPath = Join-Path $Workspace 'scripts\Invoke-CodexOrchestration.ps1'
             Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $RawDiagnosticsPath
             try {
                 $ErrorActionPreference = 'Continue'
                 $DispatchStarted = $true
+                Add-PilotPhaseDiagnostic `
+                    -ArtifactRoot $RunDirectory `
+                    -Path $PhaseDiagnosticsPath `
+                    -Mode $CurrentMode `
+                    -CaseName $CaseName `
+                    -Route $RouteLabel `
+                    -Phase 'child-invocation-start' `
+                    -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds
                 & $WrapperPath `
                     -Workspace $Workspace `
                     -Route ($ExpectedRoute -join ',') `
@@ -192,6 +223,15 @@ foreach ($CurrentMode in $Modes) {
             finally {
                 $ErrorActionPreference = $PreviousErrorActionPreference
             }
+            Add-PilotPhaseDiagnostic `
+                -ArtifactRoot $RunDirectory `
+                -Path $PhaseDiagnosticsPath `
+                -Mode $CurrentMode `
+                -CaseName $CaseName `
+                -Route $RouteLabel `
+                -Phase 'child-invocation-complete' `
+                -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds `
+                -ExitCode ([string]$WrapperExitCode)
             if (-not (Test-PilotSafeExistingDirectory -Path $CaseDirectory)) {
                 throw "Controller artifact directory is unsafe after wrapper execution: $CaseDirectory"
             }
@@ -226,10 +266,23 @@ foreach ($CurrentMode in $Modes) {
                 New-Item -ItemType File -Path $ArtifactPath | Out-Null
             }
         }
+        Add-PilotPhaseDiagnostic `
+            -ArtifactRoot $RunDirectory `
+            -Path $PhaseDiagnosticsPath `
+            -Mode $CurrentMode `
+            -CaseName $CaseName `
+            -Route $RouteLabel `
+            -Phase 'validation-start' `
+            -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds `
+            -ExitCode ([string]$ExitCode)
         $EventResult = Test-EventStream `
             -EventsPath $EventsPath `
             -DiagnosticsPath $DiagnosticsPath `
-            -AllowMissingTerminalThreadId ([bool]($CurrentMode -eq 'orchestrated' -and $WrapperSuccess))
+            -AllowMissingTerminalThreadId ([bool](
+                $CurrentMode -eq 'baseline' -or
+                ($CurrentMode -eq 'orchestrated' -and $WrapperSuccess)
+            )) `
+            -RequireExactlyOneRole ([bool]($CurrentMode -eq 'baseline'))
         $FinalValid = Test-FinalResponse -FinalPath $FinalPath
         $TelemetryValid = $CurrentMode -eq 'baseline' -or
             ($WrapperSuccess -and (Get-Item -LiteralPath $TelemetryPath).Length -gt 0)
@@ -240,6 +293,16 @@ foreach ($CurrentMode in $Modes) {
             -EventsPath $EventsPath `
             -FixtureDirectory $FixtureDir `
             -DiagnosticsPath $DiagnosticsPath
+        Add-PilotPhaseDiagnostic `
+            -ArtifactRoot $RunDirectory `
+            -Path $PhaseDiagnosticsPath `
+            -Mode $CurrentMode `
+            -CaseName $CaseName `
+            -Route $RouteLabel `
+            -Phase 'validation-complete' `
+            -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds `
+            -ExitCode ([string]$ExitCode) `
+            -EventCount ([int]$EventResult.event_count)
         $RowFailed = $ExitCode -ne 0 -or -not $EventResult.valid -or -not $FinalValid -or
             -not $TelemetryValid -or -not $CaseValid
         if ($RowFailed) {
@@ -265,6 +328,15 @@ foreach ($CurrentMode in $Modes) {
     }
 }
 
+$SummaryStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+Add-PilotPhaseDiagnostic `
+    -ArtifactRoot $RunDirectory `
+    -Path $PhaseDiagnosticsPath `
+    -Mode $Mode `
+    -CaseName 'all' `
+    -Route 'all' `
+    -Phase 'summary-start' `
+    -ElapsedMilliseconds $SummaryStopwatch.Elapsed.TotalMilliseconds
 $SummaryPath = Join-Path $RunDirectory 'summary.csv'
 Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $SummaryPath
 $Rows | Export-Csv -NoTypeInformation -Encoding UTF8 -LiteralPath $SummaryPath
@@ -289,6 +361,16 @@ $AcceptanceResult = Invoke-PilotAcceptance `
 $AcceptancePath = Join-Path $RunDirectory 'acceptance.json'
 Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $AcceptancePath
 Write-PilotAcceptanceArtifact -Result $AcceptanceResult -Path $AcceptancePath
+$SummaryStopwatch.Stop()
+Add-PilotPhaseDiagnostic `
+    -ArtifactRoot $RunDirectory `
+    -Path $PhaseDiagnosticsPath `
+    -Mode $Mode `
+    -CaseName 'all' `
+    -Route 'all' `
+    -Phase 'summary-complete' `
+    -ElapsedMilliseconds $SummaryStopwatch.Elapsed.TotalMilliseconds `
+    -EventCount $Rows.Count
 Write-Host "Pilot results: $SummaryPath"
 Write-Host "Pilot acceptance: $AcceptancePath"
 if ($HasFailures -or ($Gate -ne 'none' -and $AcceptanceResult.status -cne 'passed')) {

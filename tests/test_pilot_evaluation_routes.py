@@ -141,19 +141,62 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.read_rows("terminal-without-thread-id")[0]["telemetry_validation_ok"], "True")
 
-    def test_rejects_baseline_event_without_terminal_thread_id_without_rollout_binding(self) -> None:
+    def test_accepts_baseline_event_without_terminal_thread_id_when_exactly_one_final_event_exists(self) -> None:
         result = self.run_runner(
             "-Mode", "baseline", "-Cases", "1", "-RunId", "baseline-terminal-without-thread-id",
             environment={"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"},
         )
 
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         row = self.read_rows("baseline-terminal-without-thread-id")[0]
-        self.assertEqual(row["event_validation_ok"], "False")
-        self.assertIn(
-            "turn.completed event must include",
-            Path(row["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        self.assertEqual(row["event_validation_ok"], "True")
+
+    def test_rejects_invalid_baseline_terminal_event_sequences(self) -> None:
+        invalid_streams = (
+            ("duplicate-start", {"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1", "PILOT_STUB_DUPLICATE_THREAD_STARTED": "1"}),
+            ("missing-terminal", {"PILOT_STUB_OMIT_TURN_COMPLETED": "1"}),
+            ("duplicate-terminal", {"PILOT_STUB_DUPLICATE_TURN_COMPLETED": "1"}),
+            ("event-after-terminal", {"PILOT_STUB_EVENT_AFTER_TURN_COMPLETED": "1"}),
+            ("wrong-terminal-id", {"PILOT_STUB_COMPLETED_THREAD_ID": "wrong-thread"}),
+            ("blank-terminal-id", {"PILOT_STUB_COMPLETED_THREAD_ID_KIND": "blank"}),
+            ("number-terminal-id", {"PILOT_STUB_COMPLETED_THREAD_ID_KIND": "number"}),
         )
+        for name, environment in invalid_streams:
+            with self.subTest(name=name):
+                run_id = f"invalid-baseline-{name}"
+                result = self.run_runner(
+                    "-Mode", "baseline", "-Cases", "1", "-RunId", run_id,
+                    environment=environment,
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(self.read_rows(run_id)[0]["event_validation_ok"], "False")
+
+    def test_writes_non_sensitive_phase_diagnostics(self) -> None:
+        result = self.run_runner(
+            "-Mode", "all", "-Cases", "1", "-RunId", "phase-diagnostics",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        diagnostics = self.result_dir("phase-diagnostics").joinpath("phase-diagnostics.log").read_text(
+            encoding="utf-8-sig"
+        )
+        for phase in (
+            "child-invocation-start",
+            "child-invocation-complete",
+            "validation-start",
+            "validation-complete",
+            "summary-start",
+            "summary-complete",
+        ):
+            self.assertIn(f"phase={phase}", diagnostics)
+        self.assertIn("utc=", diagnostics)
+        self.assertIn("elapsed_ms=", diagnostics)
+        self.assertIn("mode=baseline case=01-query route=direct", diagnostics)
+        self.assertIn("mode=orchestrated case=01-query route=runner", diagnostics)
+        self.assertIn("exit_code=0", diagnostics)
+        self.assertIn("event_count=", diagnostics)
+        self.assertNotIn("Do not spawn or use subagents", diagnostics)
 
     def test_accepts_orchestrated_route_with_fresh_unrelated_locked_rollout(self) -> None:
         result = self.run_runner(

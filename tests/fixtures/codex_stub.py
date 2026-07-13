@@ -224,6 +224,11 @@ def main() -> int:
             completed_thread_id = os.environ.get("PILOT_STUB_COMPLETED_THREAD_ID")
             if completed_thread_id:
                 completed_event["thread_id"] = completed_thread_id
+            completed_thread_id_kind = os.environ.get("PILOT_STUB_COMPLETED_THREAD_ID_KIND")
+            if completed_thread_id_kind == "blank":
+                completed_event["thread_id"] = ""
+            elif completed_thread_id_kind == "number":
+                completed_event["thread_id"] = 7
             print(json.dumps(completed_event))
             if os.environ.get("PILOT_STUB_DUPLICATE_TURN_COMPLETED") == "1":
                 print(json.dumps(completed_event))

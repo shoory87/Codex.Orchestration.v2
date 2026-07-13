@@ -131,11 +131,42 @@ function Get-SessionFiles {
     return @(Get-ChildItem -LiteralPath $SessionRoot -Filter '*.jsonl' -File -Recurse | ForEach-Object FullName)
 }
 
+function Add-PilotPhaseDiagnostic {
+    param(
+        [Parameter(Mandatory = $true)][string]$ArtifactRoot,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Mode,
+        [Parameter(Mandatory = $true)][string]$CaseName,
+        [Parameter(Mandatory = $true)][string]$Route,
+        [Parameter(Mandatory = $true)][string]$Phase,
+        [Parameter(Mandatory = $true)][double]$ElapsedMilliseconds,
+        [AllowEmptyString()][string]$ExitCode = '',
+        [int]$EventCount = -1
+    )
+
+    Assert-PilotSafeCandidateFile -Root $ArtifactRoot -Path $Path
+    $Fields = [System.Collections.Generic.List[string]]::new()
+    $Fields.Add('utc=' + [DateTime]::UtcNow.ToString('O'))
+    $Fields.Add('elapsed_ms=' + $ElapsedMilliseconds.ToString('F3', [System.Globalization.CultureInfo]::InvariantCulture))
+    $Fields.Add("mode=$Mode")
+    $Fields.Add("case=$CaseName")
+    $Fields.Add("route=$Route")
+    $Fields.Add("phase=$Phase")
+    if (-not [string]::IsNullOrWhiteSpace($ExitCode)) {
+        $Fields.Add("exit_code=$ExitCode")
+    }
+    if ($EventCount -ge 0) {
+        $Fields.Add("event_count=$EventCount")
+    }
+    Add-Content -Encoding UTF8 -LiteralPath $Path -Value ($Fields -join ' ')
+}
+
 function Test-EventStream {
     param(
         [string]$EventsPath,
         [string]$DiagnosticsPath,
-        [bool]$AllowMissingTerminalThreadId = $false
+        [bool]$AllowMissingTerminalThreadId = $false,
+        [bool]$RequireExactlyOneRole = $false
     )
     $Valid = $true
     $ParentThreadId = ''
@@ -230,6 +261,10 @@ function Test-EventStream {
         $Valid = $false
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex did not emit a thread.started ID.'
     }
+    if ($RequireExactlyOneRole -and ($ThreadStartedCount -ne 1 -or $TurnCompletedCount -ne 1)) {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex baseline stream must emit exactly one thread.started and one terminal turn.completed event; observed $ThreadStartedCount starts and $TurnCompletedCount terminal events."
+    }
     if ($TurnCompletedCount -ne $ThreadStartedCount) {
         $Valid = $false
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex must emit exactly one terminal turn.completed event for each thread.started event; observed $TurnCompletedCount terminal events for $ThreadStartedCount starts."
@@ -241,6 +276,7 @@ function Test-EventStream {
     return [pscustomobject]@{
         valid = $Valid
         parent_thread_id = $ParentThreadId
+        event_count = $EventCount
     }
 }
 
