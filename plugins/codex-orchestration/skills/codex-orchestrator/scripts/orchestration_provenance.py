@@ -7,7 +7,8 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import NewType
+from types import MappingProxyType
+from typing import Final, Mapping, NewType
 
 from orchestration_contract_models import JsonValue
 from orchestration_run_directory import exclusive_file
@@ -15,6 +16,16 @@ from orchestration_run_directory import exclusive_file
 
 ArtifactHash = NewType("ArtifactHash", str)
 ROUTE_VERSION = "orchestrated-v1"
+EXPECTED_ATTEMPT_BY_STAGE: Final[Mapping[str, int]] = MappingProxyType({
+    "initial_plan": 1,
+    "research": 1,
+    "implementation_plan": 1,
+    "worker_attempt_1": 1,
+    "reviewer_attempt_1": 1,
+    "worker_attempt_2": 2,
+    "reviewer_attempt_2": 2,
+    "final_report": 1,
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +113,18 @@ class ProvenanceStore:
             self._verify_owned(self.root / "run-manifest.json", self._manifest_hash)
 
     def persist(self, envelope: ArtifactEnvelope, ordinal: int) -> StoredArtifact:
+        if envelope.route_version != ROUTE_VERSION:
+            raise ProvenanceError(self.root, f"route version must be {ROUTE_VERSION}")
+        if envelope.stage not in EXPECTED_ATTEMPT_BY_STAGE:
+            raise ProvenanceError(self.root, f"unknown stage {envelope.stage}")
+        expected_attempt = EXPECTED_ATTEMPT_BY_STAGE[envelope.stage]
+        if envelope.attempt != expected_attempt:
+            raise ProvenanceError(
+                self.root,
+                f"stage {envelope.stage} requires attempt {expected_attempt}",
+            )
+        if envelope.payload_sha256 != payload_hash(envelope.validated_payload):
+            raise ProvenanceError(self.root, "payload hash field does not match validated payload")
         self.verify()
         stage_directory = self.root / f"stage-{ordinal:02d}-{envelope.stage.replace('_', '-')}"
         try:

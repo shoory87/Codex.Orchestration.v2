@@ -29,6 +29,14 @@ from orchestration_controller import (  # noqa: E402
     run_orchestration,
 )
 from orchestration_session_types import CodexExecutable  # noqa: E402
+from orchestration_provenance import (  # noqa: E402
+    ArtifactEnvelope,
+    ArtifactHash,
+    ProvenanceError,
+    ProvenanceStore,
+    ROUTE_VERSION,
+    payload_hash,
+)
 
 
 class OrchestratedControllerApiTests(unittest.TestCase):
@@ -189,6 +197,51 @@ class OrchestratedControllerTests(unittest.TestCase):
         self.assertEqual(result.exit_code, EXIT_SESSION)
         self.assertEqual(len(result.dispatches), 0)
         self.assertEqual(result.final_path.read_bytes(), b"")
+
+    def test_provenance_store_rejects_attempt_inconsistent_with_stage(self) -> None:
+        # Given: an attempt-one envelope falsely labeled as the second worker stage.
+        root = self.root / "wrong-attempt"
+        root.mkdir()
+        store = ProvenanceStore(root)
+        payload = {"status": "completed"}
+        envelope = ArtifactEnvelope(
+            ROUTE_VERSION, "worker_attempt_2", 1, "dispatch-01", "worker",
+            "thread-1", "2026-07-13T00:00:00Z", (), payload_hash(payload), payload,
+        )
+
+        # When/Then: the controller-owned persistence boundary rejects the mismatch.
+        with self.assertRaisesRegex(ProvenanceError, "attempt 2"):
+            store.persist(envelope, 1)
+
+    def test_provenance_store_rejects_payload_hash_field_mismatch(self) -> None:
+        # Given: an envelope whose provenance hash does not describe its payload.
+        root = self.root / "wrong-provenance"
+        root.mkdir()
+        store = ProvenanceStore(root)
+        payload = {"status": "completed"}
+        envelope = ArtifactEnvelope(
+            ROUTE_VERSION, "initial_plan", 1, "dispatch-01", "deep-reasoner",
+            "thread-1", "2026-07-13T00:00:00Z", (), ArtifactHash("0" * 64), payload,
+        )
+
+        # When/Then: the provenance boundary rejects the wrong field value explicitly.
+        with self.assertRaisesRegex(ProvenanceError, "payload hash"):
+            store.persist(envelope, 1)
+
+    def test_provenance_store_rejects_wrong_route_version_field(self) -> None:
+        # Given: an otherwise valid envelope with a false provenance route version.
+        root = self.root / "wrong-route-version"
+        root.mkdir()
+        store = ProvenanceStore(root)
+        payload = {"status": "completed"}
+        envelope = ArtifactEnvelope(
+            "orchestrated-v0", "initial_plan", 1, "dispatch-01", "deep-reasoner",
+            "thread-1", "2026-07-13T00:00:00Z", (), payload_hash(payload), payload,
+        )
+
+        # When/Then: the persistence trust boundary rejects the wrong field value.
+        with self.assertRaisesRegex(ProvenanceError, "route version"):
+            store.persist(envelope, 1)
 
     def execute(
         self,
