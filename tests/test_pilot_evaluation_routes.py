@@ -132,6 +132,55 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
     def test_rejects_wrong_sandbox(self) -> None:
         self.assert_telemetry_failure("route-sandbox", {"PILOT_STUB_SANDBOX_OVERRIDE": "wrong-sandbox"})
 
+    def test_accepts_orchestrated_role_events_without_terminal_thread_id_when_rollouts_bind(self) -> None:
+        result = self.run_runner(
+            "-Mode", "orchestrated", "-Cases", "3", "-RunId", "terminal-without-thread-id",
+            environment={"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.read_rows("terminal-without-thread-id")[0]["telemetry_validation_ok"], "True")
+
+    def test_rejects_baseline_event_without_terminal_thread_id_without_rollout_binding(self) -> None:
+        result = self.run_runner(
+            "-Mode", "baseline", "-Cases", "1", "-RunId", "baseline-terminal-without-thread-id",
+            environment={"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"},
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        row = self.read_rows("baseline-terminal-without-thread-id")[0]
+        self.assertEqual(row["event_validation_ok"], "False")
+        self.assertIn(
+            "turn.completed event must include",
+            Path(row["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
+    def test_accepts_orchestrated_route_with_fresh_unrelated_locked_rollout(self) -> None:
+        result = self.run_runner(
+            "-Mode", "orchestrated", "-Cases", "3", "-RunId", "unrelated-locked-rollout",
+            environment={
+                "PILOT_STUB_UNRELATED_ROLLOUT": "1",
+                "PILOT_STUB_UNRELATED_LOCKED_ROLLOUT": "1",
+            },
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.read_rows("unrelated-locked-rollout")[0]["telemetry_validation_ok"], "True")
+
+    def test_rejects_orchestrated_route_when_a_locked_rollout_matches_started_thread(self) -> None:
+        result = self.run_runner(
+            "-Mode", "orchestrated", "-Cases", "3", "-RunId", "target-locked-rollout",
+            environment={"PILOT_STUB_TARGET_LOCKED_ROLLOUT": "1"},
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        row = self.read_rows("target-locked-rollout")[0]
+        self.assertEqual(row["telemetry_validation_ok"], "False")
+        self.assertIn(
+            "target matching",
+            Path(row["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
     def test_propagates_timestamp_failure_after_validating_failure_telemetry_field(self) -> None:
         result = self.run_runner(
             "-Mode",

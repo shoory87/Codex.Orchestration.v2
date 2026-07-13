@@ -134,18 +134,18 @@ function Get-SessionFiles {
 function Test-EventStream {
     param(
         [string]$EventsPath,
-        [string]$DiagnosticsPath
+        [string]$DiagnosticsPath,
+        [bool]$AllowMissingTerminalThreadId = $false
     )
     $Valid = $true
     $ParentThreadId = ''
+    $ActiveThreadId = ''
     $EventCount = 0
     $LineNumber = 0
     $ThreadStartedCount = 0
     $TurnCompletedCount = 0
-    $ThreadStartedIndex = -1
-    $TurnCompletedIndex = -1
     $LastEventType = ''
-    $TerminalThreadIds = [System.Collections.Generic.List[string]]::new()
+    $AwaitingNextStartedOrEnd = $false
     foreach ($Line in Get-Content -LiteralPath $EventsPath) {
         $LineNumber++
         if ([string]::IsNullOrWhiteSpace($Line)) {
@@ -158,31 +158,59 @@ function Test-EventStream {
             $LastEventType = $EventType
             if ($EventType -eq 'thread.started') {
                 $ThreadStartedCount++
-                if ($ThreadStartedIndex -lt 0) {
-                    $ThreadStartedIndex = $EventCount
+                if (-not [string]::IsNullOrWhiteSpace($ActiveThreadId)) {
+                    $Valid = $false
+                    Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted a thread.started event before the prior role reached turn.completed.'
                 }
-                $CandidateThreadId = [string]$Event.thread_id
-                if ([string]::IsNullOrWhiteSpace($CandidateThreadId)) {
+                $ThreadIdProperty = $Event.PSObject.Properties['thread_id']
+                if (
+                    $null -eq $ThreadIdProperty -or
+                    $ThreadIdProperty.Value -isnot [string] -or
+                    [string]::IsNullOrWhiteSpace($ThreadIdProperty.Value)
+                ) {
                     $Valid = $false
                     Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted a thread.started event without a thread ID.'
                 }
-                elseif ($ThreadStartedCount -eq 1) {
-                    $ParentThreadId = $CandidateThreadId
+                else {
+                    $ActiveThreadId = $ThreadIdProperty.Value
+                    if ($ThreadStartedCount -eq 1) {
+                        $ParentThreadId = $ActiveThreadId
+                    }
                 }
+                $AwaitingNextStartedOrEnd = $false
             }
             elseif ($EventType -eq 'turn.completed') {
                 $TurnCompletedCount++
-                if ($TurnCompletedIndex -lt 0) {
-                    $TurnCompletedIndex = $EventCount
+                if ([string]::IsNullOrWhiteSpace($ActiveThreadId)) {
+                    $Valid = $false
+                    Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted turn.completed without a preceding thread.started event.'
                 }
                 $ThreadIdProperty = $Event.PSObject.Properties['thread_id']
                 if ($null -eq $ThreadIdProperty) {
-                    $Valid = $false
-                    Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed event must include a nonblank thread ID.'
+                    if (-not $AllowMissingTerminalThreadId) {
+                        $Valid = $false
+                        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed event must include a nonblank thread ID without strict persisted rollout binding.'
+                    }
                 }
                 else {
-                    $TerminalThreadIds.Add([string]$ThreadIdProperty.Value)
+                    if (
+                        $ThreadIdProperty.Value -isnot [string] -or
+                        [string]::IsNullOrWhiteSpace($ThreadIdProperty.Value)
+                    ) {
+                        $Valid = $false
+                        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed thread ID must be a nonblank string when present.'
+                    }
+                    elseif ($ThreadIdProperty.Value -cne $ActiveThreadId) {
+                        $Valid = $false
+                        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed thread ID does not match thread.started.'
+                    }
                 }
+                $ActiveThreadId = ''
+                $AwaitingNextStartedOrEnd = $true
+            }
+            elseif ($AwaitingNextStartedOrEnd) {
+                $Valid = $false
+                Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted an event after turn.completed before the next thread.started event.'
             }
         }
         catch {
@@ -194,29 +222,21 @@ function Test-EventStream {
         $Valid = $false
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted no JSON events.'
     }
-    if ($ThreadStartedCount -ne 1) {
+    if ($ThreadStartedCount -eq 0) {
         $Valid = $false
-        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex must emit exactly one thread.started event; observed $ThreadStartedCount."
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex did not emit a thread.started event.'
     }
     if ([string]::IsNullOrWhiteSpace($ParentThreadId)) {
         $Valid = $false
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex did not emit a thread.started ID.'
     }
-    if ($TurnCompletedCount -ne 1) {
+    if ($TurnCompletedCount -ne $ThreadStartedCount) {
         $Valid = $false
-        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex must emit exactly one terminal turn.completed event; observed $TurnCompletedCount."
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex must emit exactly one terminal turn.completed event for each thread.started event; observed $TurnCompletedCount terminal events for $ThreadStartedCount starts."
     }
-    elseif ($TurnCompletedIndex -le $ThreadStartedIndex -or $LastEventType -ne 'turn.completed') {
+    elseif (-not [string]::IsNullOrWhiteSpace($ActiveThreadId) -or $LastEventType -ne 'turn.completed') {
         $Valid = $false
-        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex terminal turn.completed event is not the final event after thread.started.'
-    }
-    elseif ($TerminalThreadIds.Count -ne 1 -or [string]::IsNullOrWhiteSpace($TerminalThreadIds[0])) {
-        $Valid = $false
-        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed event must include exactly one nonblank thread ID.'
-    }
-    elseif ($TerminalThreadIds[0] -ne $ParentThreadId) {
-        $Valid = $false
-        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed thread ID does not match thread.started.'
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex terminal turn.completed event is not the final event after the last thread.started.'
     }
     return [pscustomobject]@{
         valid = $Valid

@@ -114,6 +114,18 @@ class PilotEvaluationTestCase(unittest.TestCase):
         self.git("commit", "--quiet", "-m", "fixture history")
 
     def tearDown(self) -> None:
+        for pid_path in self.codex_home.rglob("*.lock-pid"):
+            try:
+                process_id = int(pid_path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            subprocess.run(
+                ("taskkill", "/PID", str(process_id), "/T", "/F"),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
         self.temp_dir.cleanup()
 
     def git(self, *arguments: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:

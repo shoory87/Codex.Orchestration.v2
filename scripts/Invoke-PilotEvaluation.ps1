@@ -226,7 +226,10 @@ foreach ($CurrentMode in $Modes) {
                 New-Item -ItemType File -Path $ArtifactPath | Out-Null
             }
         }
-        $EventResult = Test-EventStream -EventsPath $EventsPath -DiagnosticsPath $DiagnosticsPath
+        $EventResult = Test-EventStream `
+            -EventsPath $EventsPath `
+            -DiagnosticsPath $DiagnosticsPath `
+            -AllowMissingTerminalThreadId ([bool]($CurrentMode -eq 'orchestrated' -and $WrapperSuccess))
         $FinalValid = Test-FinalResponse -FinalPath $FinalPath
         $TelemetryValid = $CurrentMode -eq 'baseline' -or
             ($WrapperSuccess -and (Get-Item -LiteralPath $TelemetryPath).Length -gt 0)
