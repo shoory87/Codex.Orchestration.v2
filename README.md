@@ -33,7 +33,7 @@ PowerShell을 열고 아래 명령을 실행합니다.
 codex plugin marketplace add shoory87/Codex.Orchestration --ref main
 ```
 
-이 명령은 GitHub의 플러그인 목록을 Codex에 추가합니다. 현재 `main` 브랜치를 사용하므로 공개 베타의 최신 변경도 받게 됩니다.
+이 명령은 Codex의 configured marketplace sources에 GitHub 플러그인 목록을 추가합니다. 런타임이 전역 설정을 바꾸지 않는 것과 설치가 marketplace source를 바꾸는 것은 서로 다른 동작입니다. `--ref main`은 계속 움직이는 mutable beta reference이므로 공개 베타의 최신 변경을 받을 수 있지만 불변 릴리스 참조는 아닙니다.
 
 그다음 Codex를 엽니다.
 
@@ -62,6 +62,20 @@ task: 이 프로젝트의 폴더 구조와 실행 방법을 5줄로 요약해 �
 
 `runner`는 읽기 전용입니다. 실행 뒤 프로젝트에서 `git status`를 입력했을 때 변경 파일이 없다면 정상입니다.
 
+## 감독형 `orchestrated` 경로
+
+기존 세 경로는 그대로 유지됩니다. 설치형 Python CLI는 `python-legacy`, Windows PowerShell 어댑터는 `powershell-legacy` 호환 동작을 보존합니다. 큰 작업에서만 새 public route `orchestrated` (`orchestrated-v1`)를 선택하세요.
+
+감독형 happy path는 계획 → 조사 → 구현 계획 → 작업 → 검토 → 최종 보고의 six-stage 흐름입니다. reviewer가 구조화된 수정을 한 번 요구하면 작업과 검토를 한 번씩 추가한 eight-stage 흐름이 됩니다. one correction 이후의 재거절은 실패하며 일반 재시도나 병렬 worker는 없습니다.
+
+직접 CLI를 실행할 때는 여러 줄·한국어 입력에 `--task-file`을 사용하고, 산출물 디렉터리는 대상 workspace 밖의 새 빈 경로로 지정하세요.
+
+```powershell
+python plugins/codex-orchestration/skills/codex-orchestrator/scripts/run_orchestration.py --workspace C:/repo --route orchestrated --task-file C:/tasks/task.txt --output-directory C:/orchestration-evidence/run-001 --research-scope local
+```
+
+`--research-scope local|web`은 prompt/audit 정책이며 not network isolation입니다. 임의의 작업 문구로 웹 허용을 추론하지 않습니다. `allowed files`는 soft task scope일 뿐 강제 경로 제한이 아니므로 작업 후 `git diff`를 확인해야 합니다.
+
 ## 실제 수정 작업 맡기기
 
 작은 기능 수정이나 문서 변경에는 `worker,reviewer` 경로를 사용하세요.
@@ -74,6 +88,8 @@ task: README.md의 오타를 고치고, 변경 내용을 짧게 설명해 주세
 allowed files: README.md
 validation: git diff -- README.md
 ```
+
+여기서 `allowed files`는 worker에게 주는 요청 범위입니다. v0.2가 파일 시스템 수준으로 강제하지는 않습니다.
 
 - `worker`: 지정한 범위에서 파일을 수정하고 검증을 실행합니다.
 - `reviewer`: 수정 결과와 검증 근거를 독립적으로 확인합니다. 파일을 수정하지 않습니다.
@@ -137,7 +153,7 @@ sandbox = "read-only"
 - 사용할 수 없는 모델로 자동 변경하지 않습니다. 모델 이름은 본인 계정에서 사용할 수 있는 값으로 입력하세요.
 - `worker` 이외 역할에 쓰기 권한을 주는 설정은 거부됩니다.
 
-이 설정 파일은 현재 프로젝트에만 적용됩니다. 플러그인은 사용자의 전역 Codex 설정을 바꾸지 않습니다.
+이 설정 파일은 현재 프로젝트에만 적용됩니다. 런타임은 사용자의 전역 Codex 설정을 바꾸지 않습니다. 다만 앞의 설치 명령은 configured marketplace sources를 변경합니다.
 
 ## 제대로 작동하는지 테스트하는 방법
 
@@ -180,8 +196,13 @@ python scripts\validate_orchestration.py --scope all
 - GitHub Actions에서 Windows 전체 테스트와 macOS·Linux 패키지 검사는 통과했습니다.
 - 다만 여러 역할을 순서대로 실행하는 구조라, 전체 오케스트레이션 속도는 아직 문서의 목표보다 느립니다.
 - macOS와 Linux에서 실제 Codex 설치 후 실행하는 수동 검증은 아직 남아 있습니다.
+- Windows live evidence와 macOS/Linux package evidence는 구분합니다. 후자는 실제 Codex 라이브 실행을 증명하지 않습니다.
+- 파일럿의 feature-row success는 full acceptance gate와 다릅니다. 전체 게이트에는 안전 경계, 위임 비율, 복구 횟수, 기준선 대비 중앙값 지연이 포함됩니다.
+- 감독형 산출물에는 작업 내용과 모델 출력이 들어갈 수 있습니다. no automatic redaction, no retention management 정책이므로 저장 위치와 삭제 시점을 사용자가 관리합니다.
 
 따라서 현재 버전은 기능을 시험해 볼 수 있는 공개 베타로 보세요. 중요한 변경은 항상 `git diff`, 테스트 결과, reviewer 의견을 함께 확인해야 합니다.
+
+v0.2 문서화 자체는 no release action입니다. publish, tag, deploy, merge를 수행하거나 안정 릴리스를 선언하지 않습니다. 롤백은 설치한 플러그인/marketplace source와 저장소 범위 파일을 제거하는 방식이며, 기존 실행 증거는 자동 삭제하지 않습니다.
 
 ## 더 자세히 보기
 

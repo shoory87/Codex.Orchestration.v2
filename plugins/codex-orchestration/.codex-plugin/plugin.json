@@ -1,6 +1,6 @@
 {
   "name": "codex-orchestration",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Verified, role-based Codex orchestration for bounded repository work.",
   "author": {
     "name": "shoory87",
@@ -13,7 +13,7 @@
   "interface": {
     "displayName": "Codex Orchestration",
     "shortDescription": "Run verified role-based repository work.",
-    "longDescription": "Coordinate explicit Codex roles with per-project model overrides and sandbox boundaries.",
+    "longDescription": "Coordinate legacy role routes or an opt-in supervised route with verified evidence and sandbox boundaries.",
     "developerName": "shoory87",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],

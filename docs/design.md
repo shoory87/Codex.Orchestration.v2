@@ -1,5 +1,15 @@
 # Codex 파일럿 오케스트레이션 설계
 
+> v0.2 우선 규칙: 이 문서의 v0.1 파일럿 설명 중 native multi-worker, 병렬 writer, 동일 작업 일반 재시도, 두 차례 worker 실패 뒤 자동 재설계 문구는 감독형 public route에 적용되지 않습니다. `orchestrated-v1`은 packaged Python controller가 순차적으로 실행하는 six-stage 흐름이며, reviewer의 구조화된 요구에 따른 one correction만 허용하는 eight-stage 흐름입니다. 기존 경로는 각각 `python-legacy`와 `powershell-legacy` 호환 계약을 유지합니다. 상세 계약은 [v0.2 설계](v0.2-design.md)가 이 문서를 supersede합니다.
+
+`orchestrated`는 public route입니다. 파일럿 평가기의 `-Mode orchestrated`는 기존 evaluation mode 이름이며 public route와 같은 개념으로 재해석하지 않습니다. `--research-scope local|web`은 not network isolation인 prompt/audit 정책이고, `allowed files`는 soft task scope입니다. 감독형 증거는 대상 workspace 밖의 controller-owned 새 디렉터리에 저장되며 no automatic redaction, no retention management가 적용됩니다.
+
+```powershell
+python plugins/codex-orchestration/skills/codex-orchestrator/scripts/run_orchestration.py --workspace C:/repo --route orchestrated --task-file C:/tasks/task.txt --output-directory C:/orchestration-evidence/run-001 --research-scope local
+```
+
+v0.2는 public beta이며 no release action 상태입니다. Windows live evidence와 macOS/Linux package evidence, feature-row success와 full acceptance gate는 별도 주장입니다. 런타임은 전역 Codex 구성을 바꾸지 않지만 marketplace 설치는 configured marketplace sources를 변경하고 `--ref main`은 mutable beta reference입니다.
+
 - 상태: 사용자 승인 완료
 - 작성일: 2026-07-11
 - 적용 범위: 단일 파일럿 저장소
