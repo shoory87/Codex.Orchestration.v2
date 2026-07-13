@@ -106,6 +106,8 @@ def _write_rollout(
     effort: str,
     sandbox: str,
     completion: str,
+    *,
+    suffix: str = "",
 ) -> None:
     started = datetime.now(UTC)
     completed = started + timedelta(
@@ -121,15 +123,23 @@ def _write_rollout(
         started_at = "not-a-timestamp"
     elif timestamp_mode == "backwards":
         completed_at = (started - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
-    records = (
+    rollout_thread_id: str | int = thread_id
+    if os.environ.get("PILOT_STUB_NUMERIC_ROLLOUT_THREAD_ID") == "1":
+        rollout_thread_id = int(thread_id)
+    rollout_workspace = os.environ.get("PILOT_STUB_ROLLOUT_CWD", str(workspace))
+    records = [
         {
             "timestamp": started_at,
             "type": "session_meta",
             "payload": {
-                "id": thread_id,
-                "session_id": thread_id,
+                "id": rollout_thread_id,
+                "session_id": (
+                    rollout_thread_id
+                    if os.environ.get("PILOT_STUB_NUMERIC_ROLLOUT_THREAD_ID") == "1"
+                    else os.environ.get("PILOT_STUB_SESSION_ID", thread_id)
+                ),
                 "timestamp": payload_started_at,
-                "cwd": str(workspace),
+                "cwd": rollout_workspace,
                 "source": "exec",
                 "is_ephemeral": False,
             },
@@ -148,8 +158,10 @@ def _write_rollout(
             "type": "event_msg",
             "payload": {"type": completion},
         },
-    )
-    rollout = session_dir / f"rollout-{thread_id}.jsonl"
+    ]
+    if os.environ.get("PILOT_STUB_ROLLOUT_COMPLETION_BEFORE_CONTEXT") == "1":
+        records[1], records[2] = records[2], records[1]
+    rollout = session_dir / f"rollout-{thread_id}{suffix}.jsonl"
     rollout.write_text(
         "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
         encoding="utf-8",
@@ -192,3 +204,14 @@ def write_top_level_rollout(
         os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox),
         completion,
     )
+    if os.environ.get("PILOT_STUB_DUPLICATE_MATCHING_ROLLOUT") == "1":
+        _write_rollout(
+            session_dir,
+            thread_id,
+            workspace,
+            os.environ.get("PILOT_STUB_MODEL_OVERRIDE", model),
+            os.environ.get("PILOT_STUB_EFFORT_OVERRIDE", effort),
+            os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox),
+            completion,
+            suffix="-duplicate",
+        )

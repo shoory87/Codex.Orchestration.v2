@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -172,6 +173,11 @@ def main() -> int:
         encoding="utf-8",
     )
     if is_role_session:
+        role_session_delay_seconds = float(
+            os.environ.get("PILOT_STUB_ROLE_SESSION_DELAY_SECONDS", "0")
+        )
+        if role_session_delay_seconds > 0:
+            time.sleep(role_session_delay_seconds)
         if role == "worker" and os.environ.get("PILOT_STUB_MUTATE_ROLE_CONTRACTS") == "1":
             mutate_role_contracts(workspace)
     if os.environ.get("PILOT_STUB_OMIT_FINAL") != "1":
@@ -197,16 +203,32 @@ def main() -> int:
         print("stub diagnostic", file=sys.stderr)
 
     parent_id = os.environ.get("PILOT_STUB_THREAD_ID", str(uuid4()))
+    event_thread_id: str | int = os.environ.get("PILOT_STUB_EVENT_THREAD_ID", parent_id)
+    if os.environ.get("PILOT_STUB_NUMERIC_EVENT_THREAD_ID") == "1":
+        event_thread_id = int(event_thread_id)
     if os.environ.get("PILOT_STUB_INVALID_JSON") == "1":
         print("not-json")
     else:
         thread_event = {"type": "thread.started"}
         if os.environ.get("PILOT_STUB_OMIT_THREAD_ID") != "1":
-            thread_event["thread_id"] = parent_id
+            thread_event["thread_id"] = event_thread_id
         print(json.dumps(thread_event))
+        if os.environ.get("PILOT_STUB_DUPLICATE_THREAD_STARTED") == "1":
+            print(json.dumps(thread_event))
         for event in case_process_events(prompt, is_role_session=is_role_session, role=role):
             print(json.dumps(event))
-        print(json.dumps({"type": "turn.completed"}))
+        if os.environ.get("PILOT_STUB_OMIT_TURN_COMPLETED") != "1":
+            completed_event = {"type": "turn.completed"}
+            if os.environ.get("PILOT_STUB_OMIT_COMPLETED_THREAD_ID") != "1":
+                completed_event["thread_id"] = event_thread_id
+            completed_thread_id = os.environ.get("PILOT_STUB_COMPLETED_THREAD_ID")
+            if completed_thread_id:
+                completed_event["thread_id"] = completed_thread_id
+            print(json.dumps(completed_event))
+            if os.environ.get("PILOT_STUB_DUPLICATE_TURN_COMPLETED") == "1":
+                print(json.dumps(completed_event))
+            if os.environ.get("PILOT_STUB_EVENT_AFTER_TURN_COMPLETED") == "1":
+                print(json.dumps({"type": "item.completed"}))
 
     if is_role_session:
         write_top_level_rollout(

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import codecs
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TypedDict
@@ -48,10 +50,69 @@ class WrapperRoleSessionTests(WrapperTestCase):
         self.assertFalse(payload["result"]["valid"])
         return payload["result"]
 
+    def _symlink_or_skip(self, link: Path, target: Path, *, directory: bool = False) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=directory)
+        except OSError as error:
+            self.skipTest(f"symbolic links are unavailable on this Windows host: {error}")
+
+    def _directory_link_or_skip(self, link: Path, target: Path) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=True)
+            return
+        except OSError as symlink_error:
+            environment = os.environ.copy()
+            environment["PILOT_JUNCTION_LINK"] = str(link)
+            environment["PILOT_JUNCTION_TARGET"] = str(target)
+            junction = subprocess.run(
+                (
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "New-Item -ItemType Junction -Path $env:PILOT_JUNCTION_LINK "
+                    "-Target $env:PILOT_JUNCTION_TARGET -ErrorAction Stop | Out-Null",
+                ),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+            )
+            if junction.returncode == 0:
+                return
+            self.skipTest(
+                "symbolic links and junctions are unavailable on this Windows host: "
+                f"symlink={symlink_error}; junction={junction.stderr.strip()}"
+            )
+
+    def _subst_alias_or_skip(self, target: Path) -> Path:
+        for letter in "ZYXWVUTSRQPONMLKJIHGFED":
+            alias = Path(f"{letter}:\\")
+            if alias.exists():
+                continue
+            mapped = subprocess.run(
+                ("subst", f"{letter}:", str(target)),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if mapped.returncode == 0:
+                self.addCleanup(
+                    subprocess.run,
+                    ("subst", f"{letter}:", "/D"),
+                    check=False,
+                    capture_output=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                return alias
+        self.skipTest("Windows SUBST aliases are unavailable; physical-path alias coverage skipped")
+
     def test_passes_exact_contract_and_isolates_environment_for_every_role(self) -> None:
         for role, (model, effort, sandbox) in AGENTS.items():
             with self.subTest(role=role):
-                output = self.root / "work" / role
+                output = self.artifact_path(role)
                 payload = self._role_result(self.run_role_session(role, output_directory=output))
                 captured = self.read_role_capture(output)
 
@@ -67,7 +128,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
                 self.assertFalse(captured["environment"]["CODEX_PERMISSION_PROFILE_PRESENT"])
 
     def test_prompt_preserves_utf8_instructions_and_bounded_context(self) -> None:
-        output = self.root / "work" / "utf8"
+        output = self.artifact_path("utf8")
         task = "원본 작업: README를 확인하세요."
         context = "검증된 상류 결과만 전달합니다."
 
@@ -86,7 +147,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
         self.assertIn(f"Upstream context:\n{context}", prompt)
 
     def test_empty_upstream_context_is_rendered_as_none(self) -> None:
-        output = self.root / "work" / "no-context"
+        output = self.artifact_path("no-context")
 
         self._role_result(self.run_role_session(output_directory=output))
 
@@ -94,7 +155,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
         self.assertIn("Upstream context:\nNone.", prompt)
 
     def test_artifacts_are_confined_to_owned_output_directory(self) -> None:
-        output = self.root / "work" / "owned"
+        output = self.artifact_path("owned")
 
         result = self._role_result(self.run_role_session(output_directory=output))["result"]
 
@@ -121,7 +182,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
     def test_passes_optional_output_schema(self) -> None:
         schema = self.root / "reviewer-output.schema.json"
         schema.write_text("{}\n", encoding="utf-8")
-        output = self.root / "work" / "schema"
+        output = self.artifact_path("schema")
 
         payload = self._role_result(
             self.run_role_session(
@@ -137,7 +198,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
         self.assertEqual(final["verdict"], "approved")
 
     def test_keeps_stderr_out_of_json_events(self) -> None:
-        output = self.root / "work" / "diagnostic"
+        output = self.artifact_path("diagnostic")
 
         result = self._role_result(
             self.run_role_session(
@@ -151,6 +212,115 @@ class WrapperRoleSessionTests(WrapperTestCase):
         event_lines = events.decode("utf-8").splitlines()
         self.assertTrue(all(json.loads(line) for line in event_lines if line.strip()))
         self.assertIn("stub diagnostic", Path(result["diagnostics"]).read_text(encoding="utf-8-sig"))
+
+    def test_uses_an_external_trusted_executable_when_path_and_cwd_have_a_local_shadow(self) -> None:
+        local_bin = self.root / "bin"
+        local_bin.mkdir()
+        marker = self.root / "untrusted-codex-ran.txt"
+        local_bin.joinpath("codex.cmd").write_text(
+            "@echo off\r\n"
+            f'echo untrusted>"{marker}"\r\n'
+            "exit /b 99\r\n",
+            encoding="utf-8",
+        )
+        path = os.pathsep.join((str(local_bin), str(self.bin_dir), os.environ["PATH"]))
+
+        payload = self._role_result(
+            self.run_role_session(
+                output_directory=self.artifact_path("trusted-executable"),
+                environment={"PATH": path},
+                cwd=self.root,
+            )
+        )
+
+        self.assertTrue(payload["result"]["valid"])
+        self.assertFalse(marker.exists())
+
+    def test_uses_an_external_trusted_executable_when_controller_cwd_has_a_local_shadow(self) -> None:
+        controller_cwd = self.root.parent / f"{self.root.name}-controller-cwd"
+        local_bin = controller_cwd / "bin"
+        local_bin.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, controller_cwd, ignore_errors=True)
+        marker = controller_cwd / "untrusted-codex-ran.txt"
+        local_bin.joinpath("codex.cmd").write_text(
+            "@echo off\r\n"
+            f'echo untrusted>"{marker}"\r\n'
+            "exit /b 99\r\n",
+            encoding="utf-8",
+        )
+        path = os.pathsep.join((str(local_bin), str(self.bin_dir), os.environ["PATH"]))
+
+        payload = self._role_result(
+            self.run_role_session(
+                output_directory=self.artifact_path("trusted-controller-cwd-executable"),
+                environment={"PATH": path},
+                cwd=controller_cwd,
+            )
+        )
+
+        self.assertTrue(payload["result"]["valid"])
+        self.assertFalse(marker.exists())
+
+    def test_rejects_reparse_alias_before_using_external_trusted_executable(self) -> None:
+        alias_bin = self.root.parent / f"{self.root.name}-codex-alias-bin"
+        alias_bin.mkdir()
+        self.addCleanup(shutil.rmtree, alias_bin, ignore_errors=True)
+        marker = alias_bin / "untrusted-codex-ran.txt"
+        malicious_target = alias_bin / "malicious.cmd"
+        malicious_target.write_text(
+            "@echo off\r\n"
+            f'echo untrusted>"{marker}"\r\n'
+            "exit /b 99\r\n",
+            encoding="utf-8",
+        )
+        self._symlink_or_skip(alias_bin / "codex.cmd", malicious_target)
+        path = os.pathsep.join((str(alias_bin), str(self.bin_dir), os.environ["PATH"]))
+
+        payload = self._role_result(
+            self.run_role_session(
+                output_directory=self.artifact_path("trusted-after-alias"),
+                environment={"PATH": path},
+                cwd=self.root,
+            )
+        )
+
+        self.assertTrue(payload["result"]["valid"])
+        self.assertFalse(marker.exists())
+
+    def test_rejects_duplicate_missing_and_mismatched_terminal_event_evidence(self) -> None:
+        cases = (
+            ("duplicate-start", {"PILOT_STUB_DUPLICATE_THREAD_STARTED": "1"}, "exactly one"),
+            ("missing-terminal", {"PILOT_STUB_OMIT_TURN_COMPLETED": "1"}, "turn.completed"),
+            ("duplicate-terminal", {"PILOT_STUB_DUPLICATE_TURN_COMPLETED": "1"}, "exactly one"),
+            ("nonterminal-completion", {"PILOT_STUB_EVENT_AFTER_TURN_COMPLETED": "1"}, "final event"),
+            (
+                "mismatched-terminal-thread",
+                {"PILOT_STUB_COMPLETED_THREAD_ID": "wrong-thread"},
+                "thread",
+            ),
+            (
+                "terminal-without-thread-id",
+                {"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"},
+                "thread",
+            ),
+            (
+                "mismatched-rollout-thread",
+                {"PILOT_STUB_THREAD_ID": "rollout-thread", "PILOT_STUB_EVENT_THREAD_ID": "event-thread"},
+                "rollout",
+            ),
+        )
+        for name, environment, diagnostic in cases:
+            with self.subTest(name=name):
+                output = self.fresh_artifact_path(name)
+                result = self._role_result(
+                    self.run_role_session(output_directory=output, environment=environment)
+                )["result"]
+
+                self.assertFalse(result["valid"])
+                self.assertIn(
+                    diagnostic,
+                    Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+                )
 
     def test_rejects_unknown_role(self) -> None:
         result = self.run_role_session("unknown")
@@ -178,6 +348,29 @@ class WrapperRoleSessionTests(WrapperTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("model", result.stderr.lower())
 
+    def test_rejects_blank_and_nonstring_name_or_description_before_dispatch(self) -> None:
+        replacements = (
+            ('name = "runner"', 'name = ""', "name"),
+            ('name = "runner"', "name = 7", "name"),
+            ('description = "Fixture contract for runner."', 'description = ""', "description"),
+            ('description = "Fixture contract for runner."', "description = 7", "description"),
+        )
+        for before, after, field in replacements:
+            with self.subTest(after=after):
+                contract = self.root / ".codex" / "agents" / "runner.toml"
+                contract.write_text(
+                    contract.read_text(encoding="utf-8").replace(before, after),
+                    encoding="utf-8",
+                )
+                output = self.fresh_artifact_path(f"invalid-{field}")
+
+                result = self.run_role_session(output_directory=output)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(field, result.stderr.lower())
+                self.assertFalse(output.exists())
+                self.write_agent_configs()
+
     def test_rejects_empty_developer_instructions(self) -> None:
         contract = self.root / ".codex" / "agents" / "runner.toml"
         text = contract.read_text(encoding="utf-8")
@@ -190,6 +383,164 @@ class WrapperRoleSessionTests(WrapperTestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("developer_instructions", result.stderr.lower())
+
+    def test_rejects_sandbox_policy_override_before_dispatch(self) -> None:
+        contract = self.root / ".codex" / "agents" / "runner.toml"
+        contract.write_text(
+            contract.read_text(encoding="utf-8").replace(
+                'sandbox_mode = "read-only"',
+                'sandbox_mode = "workspace-write"',
+            ),
+            encoding="utf-8",
+        )
+        output = self.artifact_path("sandbox-override")
+
+        result = self.run_role_session(output_directory=output)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sandbox", result.stderr.lower())
+        self.assertFalse(output.exists())
+
+    def test_model_and_effort_overrides_retain_fixed_sandbox(self) -> None:
+        contract = self.root / ".codex" / "agents" / "runner.toml"
+        contract.write_text(
+            contract.read_text(encoding="utf-8")
+            .replace('model = "gpt-5.6-luna"', 'model = "fixture-custom-model"')
+            .replace('model_reasoning_effort = "low"', 'model_reasoning_effort = "medium"'),
+            encoding="utf-8",
+        )
+        output = self.artifact_path("custom-model-effort")
+
+        payload = self._role_result(self.run_role_session(output_directory=output))
+        captured = json.loads(output.joinpath("captured-invocation.json").read_text(encoding="utf-8"))
+
+        self.assertFalse(payload["result"]["valid"])
+        self.assertEqual(captured["model"], "fixture-custom-model")
+        self.assertEqual(captured["reasoning_effort"], "medium")
+        self.assertEqual(captured["sandbox"], "read-only")
+
+    def test_rejects_malformed_contract_before_dispatch(self) -> None:
+        contract = self.root / ".codex" / "agents" / "runner.toml"
+        contract.write_text(
+            contract.read_text(encoding="utf-8") + "\ninvalid toml = [\n",
+            encoding="utf-8",
+        )
+        output = self.artifact_path("malformed-contract")
+
+        result = self.run_role_session(output_directory=output)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("malformed", result.stderr.lower())
+        self.assertFalse(output.exists())
+
+    def test_rejects_existing_and_workspace_contained_output_before_dispatch(self) -> None:
+        existing = self.artifact_path("existing-output")
+        existing.mkdir()
+        workspace_contained = self.root / "work" / "controller-output"
+
+        for output in (existing, workspace_contained):
+            with self.subTest(output=output):
+                result = self.run_role_session(output_directory=output)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(output.joinpath("captured-invocation.json").exists())
+
+    def test_rejects_artifact_subst_alias_of_workspace_before_dispatch(self) -> None:
+        target = self.root / "subst-artifact-parent"
+        target.mkdir()
+        alias = self._subst_alias_or_skip(target)
+        output = alias / "controller-output"
+
+        result = self.run_role_session(output_directory=output)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("workspace", result.stderr.lower())
+        self.assertFalse(target.joinpath("controller-output", "captured-invocation.json").exists())
+
+    def test_rejects_session_roots_inside_or_containing_workspace_before_dispatch(self) -> None:
+        inside_workspace_home = self.root / "codex-home"
+        containing_workspace = self.codex_home / "sessions" / "workspace"
+        containing_workspace.mkdir(parents=True)
+        shutil.copytree(self.root / ".codex", containing_workspace / ".codex")
+        cases = (
+            ("inside", inside_workspace_home, self.root),
+            ("containing", self.codex_home, containing_workspace),
+        )
+
+        for name, codex_home, workspace in cases:
+            with self.subTest(name=name):
+                output = self.fresh_artifact_path(f"session-boundary-{name}")
+                result = self.run_role_session(
+                    output_directory=output,
+                    environment={"CODEX_HOME": str(codex_home)},
+                    workspace=workspace,
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("session root", result.stderr.lower())
+                self.assertFalse(output.joinpath("captured-invocation.json").exists())
+
+    def test_rejects_linked_contract_output_schema_and_session_evidence(self) -> None:
+        contract = self.root / ".codex" / "agents" / "runner.toml"
+        contract_target = self.artifact_path("runner-contract-target.toml")
+        contract_target.write_text(contract.read_text(encoding="utf-8"), encoding="utf-8")
+        contract.unlink()
+        self._symlink_or_skip(contract, contract_target)
+
+        linked_contract = self.run_role_session(output_directory=self.artifact_path("linked-contract"))
+        self.assertNotEqual(linked_contract.returncode, 0)
+        self.assertIn("reparse", linked_contract.stderr.lower())
+
+    def test_rejects_linked_output_schema_before_dispatch(self) -> None:
+        schema_target = self.root / "reviewer-output.schema.json"
+        linked_schema = self.root / "linked-reviewer-output.schema.json"
+        self._symlink_or_skip(linked_schema, schema_target)
+        output = self.artifact_path("linked-schema")
+
+        result = self.run_role_session("reviewer", output_directory=output, output_schema=linked_schema)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reparse", result.stderr.lower())
+        self.assertFalse(output.joinpath("captured-invocation.json").exists())
+
+    def test_rejects_linked_session_evidence_before_dispatch(self) -> None:
+        session_root = self.codex_home / "sessions"
+        session_root.mkdir()
+        session_target = self.artifact_path("stale-rollout.jsonl")
+        session_target.write_text("{}\n", encoding="utf-8")
+        self._symlink_or_skip(session_root / "linked-rollout.jsonl", session_target)
+        output = self.artifact_path("linked-session")
+
+        result = self.run_role_session(output_directory=output)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reparse", result.stderr.lower())
+        self.assertFalse(output.joinpath("captured-invocation.json").exists())
+
+    def test_rejects_junction_session_root_before_dispatch(self) -> None:
+        session_target = self.artifact_path("session-target")
+        session_target.mkdir()
+        session_root = self.codex_home / "sessions"
+        self._directory_link_or_skip(session_root, session_target)
+        output = self.artifact_path("junction-session")
+
+        result = self.run_role_session(output_directory=output)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reparse", result.stderr.lower())
+        self.assertFalse(output.joinpath("captured-invocation.json").exists())
+
+    def test_rejects_linked_output_root_before_dispatch(self) -> None:
+        output_target = self.artifact_path("output-target")
+        output_target.mkdir()
+        linked_output = self.artifact_path("linked-output")
+        self._directory_link_or_skip(linked_output, output_target)
+
+        result = self.run_role_session(output_directory=linked_output)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("artifact", result.stderr.lower())
+        self.assertFalse(output_target.joinpath("captured-invocation.json").exists())
 
     def test_rejects_role_path_escape(self) -> None:
         result = self.run_role_session("..\\runner")
@@ -222,6 +573,111 @@ class WrapperRoleSessionTests(WrapperTestCase):
 
     def test_rejects_missing_rollout(self) -> None:
         self._assert_invalid({"PILOT_STUB_MISSING_ROLLOUT": "1"})
+
+    def test_rejects_rollout_with_matching_id_but_mismatched_session_id(self) -> None:
+        result = self._role_result(
+            self.run_role_session(
+                environment={"PILOT_STUB_SESSION_ID": "wrong-session"}
+            )
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertIn(
+            "session",
+            Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
+    def test_rejects_rollout_with_out_of_order_timestamps(self) -> None:
+        result = self._role_result(
+            self.run_role_session(
+                environment={"PILOT_STUB_TIMESTAMP_MODE": "backwards"}
+            )
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertIn("timestamp", result["failure"].lower())
+        self.assertIn(
+            "timestamp",
+            Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
+    def test_rejects_rollout_workspace_that_differs_from_requested_workspace(self) -> None:
+        other_workspace = self.root.parent / f"{self.root.name}-other-rollout-workspace"
+        other_workspace.mkdir()
+        self.addCleanup(shutil.rmtree, other_workspace, ignore_errors=True)
+
+        result = self._role_result(
+            self.run_role_session(
+                environment={"PILOT_STUB_ROLLOUT_CWD": str(other_workspace)}
+            )
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertIn(
+            "workspace",
+            Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
+    def test_rejects_completion_before_context_even_with_tied_timestamps(self) -> None:
+        result = self._role_result(
+            self.run_role_session(
+                environment={"PILOT_STUB_ROLLOUT_COMPLETION_BEFORE_CONTEXT": "1"}
+            )
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertIn(
+            "ordered",
+            Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
+    def test_rejects_numeric_event_and_rollout_thread_ids(self) -> None:
+        cases = (
+            (
+                "event",
+                {
+                    "PILOT_STUB_THREAD_ID": "42",
+                    "PILOT_STUB_NUMERIC_EVENT_THREAD_ID": "1",
+                },
+            ),
+            (
+                "rollout",
+                {
+                    "PILOT_STUB_THREAD_ID": "43",
+                    "PILOT_STUB_NUMERIC_ROLLOUT_THREAD_ID": "1",
+                },
+            ),
+        )
+        for name, environment in cases:
+            with self.subTest(name=name):
+                result = self._role_result(
+                    self.run_role_session(environment=environment)
+                )["result"]
+
+                self.assertFalse(result["valid"])
+                self.assertEqual(result["source_rollout"], "")
+                self.assertIn(
+                    "thread",
+                    Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+                )
+
+    def test_rejects_ambiguous_fresh_matching_rollouts(self) -> None:
+        result = self._role_result(
+            self.run_role_session(
+                environment={"PILOT_STUB_DUPLICATE_MATCHING_ROLLOUT": "1"}
+            )
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertIn(
+            "ambiguous",
+            Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
 
     def test_ignores_stale_matching_and_fresh_unrelated_rollouts(self) -> None:
         thread_id = "00000000-0000-0000-0000-000000000123"
@@ -270,7 +726,7 @@ class WrapperRoleSessionTests(WrapperTestCase):
         self.assertNotEqual(result["completion"], "task_complete")
 
     def test_rejects_output_path_with_parent_traversal(self) -> None:
-        output = self.root / "work" / "owned" / ".." / "escaped"
+        output = self.artifact_path("owned", "..", "escaped")
 
         result = self.run_role_session(output_directory=output)
 

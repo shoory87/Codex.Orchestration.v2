@@ -30,10 +30,30 @@ class CapturedArguments(TypedDict):
 class WrapperTestCase(PilotEvaluationTestCase):
     def setUp(self) -> None:
         super().setUp()
+        # Session evidence must live outside the worker workspace in production.
+        # Keep the normal wrapper fixture truthful so a passing test exercises
+        # an external CODEX_HOME rather than an insecure in-workspace default.
+        shutil.rmtree(self.codex_home)
+        self.codex_home = self.root.parent / f"{self.root.name}-controller-sessions"
+        self.codex_home.mkdir()
+        self.addCleanup(shutil.rmtree, self.codex_home, ignore_errors=True)
+        # Controller artifacts deliberately live beside, rather than inside, the
+        # worker workspace.  Each test supplies a fresh child of this directory.
+        self.artifact_parent = self.root.parent / f"{self.root.name}-controller-artifacts"
+        self.artifact_parent.mkdir()
+        self.addCleanup(shutil.rmtree, self.artifact_parent, ignore_errors=True)
+        self._artifact_counter = 0
         if REVIEWER_SCHEMA.is_file():
             schema_dir = self.root / "schemas"
             schema_dir.mkdir(exist_ok=True)
             shutil.copy2(REVIEWER_SCHEMA, schema_dir / REVIEWER_SCHEMA.name)
+
+    def artifact_path(self, *parts: str) -> Path:
+        return self.artifact_parent.joinpath(*parts)
+
+    def fresh_artifact_path(self, prefix: str) -> Path:
+        self._artifact_counter += 1
+        return self.artifact_path(f"{prefix}-{self._artifact_counter:02d}")
 
     def run_role_session(
         self,
@@ -44,8 +64,11 @@ class WrapperTestCase(PilotEvaluationTestCase):
         output_directory: Path | None = None,
         output_schema: Path | None = None,
         environment: dict[str, str] | None = None,
+        workspace: Path | None = None,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        output = output_directory or self.root / "work" / "role-output"
+        output = output_directory or self.fresh_artifact_path("role-output")
+        workspace_path = workspace or self.root
         task_path = self.root / "task-prompt.txt"
         upstream_path = self.root / "upstream-context.txt"
         task_path.write_text(task_prompt, encoding="utf-8")
@@ -109,7 +132,7 @@ foreach ($Name in $ProtectedNames) {
             "-CommonPath",
             str(ROLE_SESSION_HELPER),
             "-Workspace",
-            str(self.root),
+            str(workspace_path),
             "-Role",
             role,
             "-TaskPath",
@@ -133,6 +156,7 @@ foreach ($Name in $ProtectedNames) {
             encoding="utf-8",
             errors="replace",
             env=process_environment,
+            cwd=cwd,
         )
 
     def read_role_capture(self, output_directory: Path | None = None) -> CapturedArguments:
@@ -150,7 +174,7 @@ foreach ($Name in $ProtectedNames) {
         output_directory: Path | None = None,
         environment: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        output = output_directory or self.root / "work" / "route-output"
+        output = output_directory or self.fresh_artifact_path("route-output")
         command = (
             "powershell",
             "-NoProfile",

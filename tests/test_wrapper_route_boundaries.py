@@ -28,7 +28,7 @@ class WrapperRouteBoundaryTests(WrapperTestCase):
         return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
 
     def test_snapshots_all_contracts_before_worker_can_mutate_toml(self) -> None:
-        output = self.root / "work" / "contract-snapshot"
+        output = self.artifact_path("contract-snapshot")
 
         result = self._route_result(
             self.run_route(
@@ -92,7 +92,7 @@ class WrapperRouteBoundaryTests(WrapperTestCase):
                 self.assertIn("reviewer", result["failure"].lower())
 
     def test_oversized_context_preserves_every_provenance_label(self) -> None:
-        output = self.root / "work" / "bounded-labels"
+        output = self.artifact_path("bounded-labels")
 
         result = self._route_result(
             self.run_route(
@@ -134,6 +134,8 @@ class WrapperRouteBoundaryTests(WrapperTestCase):
                 )
 
                 self.assertFalse(result["success"])
+                dispatches = self._read_jsonl(result["dispatches"])
+                self.assertIn("timestamp", str(dispatches[0]["failure"]).lower())
                 self.assertIn("timestamp", result["failure"].lower())
 
     def test_rejects_overlapping_dispatch_timestamps(self) -> None:

@@ -14,33 +14,30 @@ $BaseRoute = @(Get-CodexBaseRoute -Route $Route)
 if (Test-CodexPathTraversal -Path $OutputDirectory) {
     throw "Output directory path must not contain parent traversal: $OutputDirectory"
 }
-$WorkspacePath = (Resolve-Path -LiteralPath $Workspace).Path
+$WorkspacePath = Assert-CodexSafeExistingDirectory -Path $Workspace -Label 'Workspace'
 $ContractSnapshots = @{}
 foreach ($Role in $BaseRoute) {
     if (-not $ContractSnapshots.ContainsKey($Role)) {
         $ContractSnapshots[$Role] = Get-CodexRoleContract -Workspace $WorkspacePath -Role $Role
     }
 }
-$OutputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
-New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
-
-$EventsPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'events.jsonl') -Label 'Events'
-$DiagnosticsPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'diagnostics.log') -Label 'Diagnostics'
-$FinalPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'final.txt') -Label 'Final'
-$DispatchesPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'dispatches.jsonl') -Label 'Dispatches'
-$SummaryPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'route-summary.json') -Label 'Route summary'
 $SchemaPath = Get-CodexContainedPath `
     -Root $WorkspacePath `
     -Child (Join-Path $WorkspacePath 'schemas\reviewer-output.schema.json') `
     -Label 'Reviewer schema'
-if (-not (Test-Path -LiteralPath $SchemaPath -PathType Leaf)) {
+if (-not (Test-CodexPathEntryExists -Path $SchemaPath)) {
     throw "Reviewer output schema is missing: $SchemaPath"
 }
+$SchemaPath = Assert-CodexSafeRegularFile -Path $SchemaPath -Label 'Reviewer schema'
+
+$OutputPath = New-CodexControllerArtifactDirectory -Workspace $WorkspacePath -OutputDirectory $OutputDirectory
+$EventsPath = New-CodexControllerArtifactFile -ArtifactRoot $OutputPath -Name 'events.jsonl' -Label 'Events'
+$DiagnosticsPath = New-CodexControllerArtifactFile -ArtifactRoot $OutputPath -Name 'diagnostics.log' -Label 'Diagnostics'
+$FinalPath = New-CodexControllerArtifactFile -ArtifactRoot $OutputPath -Name 'final.txt' -Label 'Final'
+$DispatchesPath = New-CodexControllerArtifactFile -ArtifactRoot $OutputPath -Name 'dispatches.jsonl' -Label 'Dispatches'
+$SummaryPath = New-CodexControllerArtifactFile -ArtifactRoot $OutputPath -Name 'route-summary.json' -Label 'Route summary'
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-foreach ($Path in @($EventsPath, $DiagnosticsPath, $FinalPath, $DispatchesPath, $SummaryPath)) {
-    [System.IO.File]::WriteAllText($Path, '', $Utf8NoBom)
-}
 
 $Queue = [System.Collections.Generic.List[object]]::new()
 foreach ($Role in $BaseRoute) {
@@ -76,6 +73,9 @@ try {
             -Root $OutputPath `
             -Child (Join-Path $OutputPath $DispatchName) `
             -Label 'Dispatch'
+        if (Test-CodexPathEntryExists -Path $DispatchPath) {
+            throw "Dispatch artifact directory must be fresh and must not already exist: $DispatchPath"
+        }
         $UpstreamContext = Get-CodexBoundedUpstreamContext -Entries $CompletedContext
         $InvokeArguments = @{
             Workspace = $WorkspacePath
@@ -91,7 +91,9 @@ try {
 
         $RoleResult = Invoke-CodexRoleSession @InvokeArguments
         $ActualRoute.Add($Role)
-        foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $RoleResult.events) {
+        $RoleEventsPath = Get-CodexContainedPath -Root $OutputPath -Child $RoleResult.events -Label 'Role events'
+        $SafeRoleEvents = Assert-CodexSafeRegularFile -Path $RoleEventsPath -Label 'Role events'
+        foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $SafeRoleEvents) {
             if (-not [string]::IsNullOrWhiteSpace($Line)) {
                 try {
                     $Line | ConvertFrom-Json -ErrorAction Stop | Out-Null
@@ -102,7 +104,9 @@ try {
                 }
             }
         }
-        foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $RoleResult.diagnostics) {
+        $RoleDiagnosticsPath = Get-CodexContainedPath -Root $OutputPath -Child $RoleResult.diagnostics -Label 'Role diagnostics'
+        $SafeRoleDiagnostics = Assert-CodexSafeRegularFile -Path $RoleDiagnosticsPath -Label 'Role diagnostics'
+        foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $SafeRoleDiagnostics) {
             if (-not [string]::IsNullOrWhiteSpace($Line)) {
                 $DiagnosticWriter.WriteLine("[$DispatchName] $Line")
             }
@@ -118,6 +122,7 @@ try {
             completed_at = $RoleResult.completed_at
             completion = $RoleResult.completion
             exit_code = $RoleResult.exit_code
+            failure = $RoleResult.failure
             source_rollout = $RoleResult.source_rollout
         }
         $DispatchWriter.WriteLine(($Dispatch | ConvertTo-Json -Depth 4 -Compress))
@@ -126,7 +131,13 @@ try {
         $DispatchWriter.Flush()
 
         if (-not $RoleResult.valid) {
-            $Failure = "Role session validation failed for $DispatchName."
+            $RoleFailure = [string]$RoleResult.failure
+            if ([string]::IsNullOrWhiteSpace($RoleFailure)) {
+                $Failure = "Role session validation failed for $DispatchName."
+            }
+            else {
+                $Failure = "Role session validation failed for ${DispatchName}: $RoleFailure"
+            }
             $DiagnosticWriter.WriteLine("[$DispatchName] $Failure")
             $RouteValid = $false
             break
@@ -142,7 +153,9 @@ try {
             break
         }
         $PreviousCompletedAt = [string]$RoleResult.completed_at
-        $RoleFinal = (Get-Content -Raw -Encoding UTF8 -LiteralPath $RoleResult.final).Trim()
+        $RoleFinalPath = Get-CodexContainedPath -Root $OutputPath -Child $RoleResult.final -Label 'Role final'
+        $SafeRoleFinal = Assert-CodexSafeRegularFile -Path $RoleFinalPath -Label 'Role final'
+        $RoleFinal = (Get-Content -Raw -Encoding UTF8 -LiteralPath $SafeRoleFinal).Trim()
         $CompletedContext.Add("Completed $Role result:`n$RoleFinal")
         if ($Role -ne 'reviewer') {
             $LastNonReviewerFinal = $RoleFinal
@@ -197,7 +210,8 @@ if (-not $Success -and [string]::IsNullOrWhiteSpace($Failure)) {
     $Failure = 'Route did not reach a successful terminal state.'
 }
 $AggregateFinal = if ($Success) { $LastNonReviewerFinal } else { '' }
-[System.IO.File]::WriteAllText($FinalPath, $AggregateFinal, $Utf8NoBom)
+$SafeFinalPath = Assert-CodexSafeRegularFile -Path $FinalPath -Label 'Final'
+[System.IO.File]::WriteAllText($SafeFinalPath, $AggregateFinal, $Utf8NoBom)
 $Result = [ordered]@{
     success = $Success
     base_route = @($BaseRoute)
@@ -213,5 +227,6 @@ $Result = [ordered]@{
     route_summary = $SummaryPath
 }
 $SummaryJson = $Result | ConvertTo-Json -Depth 6
-[System.IO.File]::WriteAllText($SummaryPath, $SummaryJson + [Environment]::NewLine, $Utf8NoBom)
+$SafeSummaryPath = Assert-CodexSafeRegularFile -Path $SummaryPath -Label 'Route summary'
+[System.IO.File]::WriteAllText($SafeSummaryPath, $SummaryJson + [Environment]::NewLine, $Utf8NoBom)
 $Result | ConvertTo-Json -Depth 6 -Compress

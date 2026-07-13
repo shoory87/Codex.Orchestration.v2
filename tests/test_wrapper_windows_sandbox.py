@@ -32,7 +32,7 @@ class WrapperWindowsSandboxTests(WrapperTestCase):
             ),
             encoding="utf-8",
         )
-        output = self.root / "work" / "unrecognized-tuple"
+        output = self.artifact_path("unrecognized-tuple")
 
         self.run_role_session(output_directory=output)
 
@@ -49,7 +49,7 @@ class WrapperWindowsSandboxTests(WrapperTestCase):
         for role, (_, _, sandbox) in AGENTS.items():
             with self.subTest(role=role):
                 probe.unlink(missing_ok=True)
-                output = self.root / "work" / f"windows-{role}"
+                output = self.artifact_path(f"windows-{role}")
                 process = self.run_role_session(
                     role,
                     output_directory=output,

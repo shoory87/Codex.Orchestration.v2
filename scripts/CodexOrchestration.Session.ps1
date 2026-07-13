@@ -17,24 +17,9 @@ function Invoke-CodexRoleSession {
         [AllowNull()][pscustomobject]$RoleContract = $null
     )
 
-    if (Test-CodexPathTraversal -Path $OutputDirectory) {
-        throw "Output directory path must not contain parent traversal: $OutputDirectory"
-    }
     $Contract = Resolve-CodexRoleContract -Workspace $Workspace -Role $Role -Snapshot $RoleContract
-    $WorkspacePath = (Resolve-Path -LiteralPath $Workspace).Path
-    $OutputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
-    New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
-
-    $EventsPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'events.jsonl') -Label 'Events'
-    $DiagnosticsPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'diagnostics.log') -Label 'Diagnostics'
-    $RawDiagnosticsPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'diagnostics.raw') -Label 'Raw diagnostics'
-    $FinalPath = Get-CodexContainedPath -Root $OutputPath -Child (Join-Path $OutputPath 'final.txt') -Label 'Final response'
-    foreach ($Path in @($EventsPath, $DiagnosticsPath, $RawDiagnosticsPath, $FinalPath)) {
-        if (Test-Path -LiteralPath $Path) {
-            Remove-Item -Force -LiteralPath $Path
-        }
-    }
-    New-Item -ItemType File -Path $DiagnosticsPath | Out-Null
+    $WorkspacePath = Assert-CodexSafeExistingDirectory -Path $Workspace -Label 'Workspace'
+    $CodexExecutable = Resolve-CodexTrustedExecutable -Workspace $WorkspacePath
 
     $SchemaPath = ''
     if (-not [string]::IsNullOrWhiteSpace($OutputSchema)) {
@@ -42,10 +27,17 @@ function Invoke-CodexRoleSession {
             throw "Output schema path must not contain parent traversal: $OutputSchema"
         }
         $SchemaPath = Get-CodexContainedPath -Root $WorkspacePath -Child $OutputSchema -Label 'Output schema'
-        if (-not (Test-Path -LiteralPath $SchemaPath -PathType Leaf)) {
+        if (-not (Test-CodexPathEntryExists -Path $SchemaPath)) {
             throw "Output schema is missing: $SchemaPath"
         }
+        $SchemaPath = Assert-CodexSafeRegularFile -Path $SchemaPath -Label 'Output schema'
     }
+
+    $OutputPath = New-CodexControllerArtifactDirectory -Workspace $WorkspacePath -OutputDirectory $OutputDirectory
+    $EventsPath = Get-CodexFreshArtifactFilePath -ArtifactRoot $OutputPath -Name 'events.jsonl' -Label 'Events'
+    $DiagnosticsPath = New-CodexControllerArtifactFile -ArtifactRoot $OutputPath -Name 'diagnostics.log' -Label 'Diagnostics'
+    $RawDiagnosticsPath = Get-CodexFreshArtifactFilePath -ArtifactRoot $OutputPath -Name 'diagnostics.raw' -Label 'Raw diagnostics'
+    $FinalPath = Get-CodexFreshArtifactFilePath -ArtifactRoot $OutputPath -Name 'final.txt' -Label 'Final response'
 
     $Context = $UpstreamContext
     if ([string]::IsNullOrWhiteSpace($Context)) {
@@ -68,8 +60,9 @@ function Invoke-CodexRoleSession {
         $CodexHome = Join-Path $HOME '.codex'
     }
     $SessionRoot = Join-Path $CodexHome 'sessions'
+    $SessionRoot = Assert-CodexExternalSessionRoot -Workspace $WorkspacePath -SessionRoot $SessionRoot
     $FilesBefore = @{}
-    foreach ($Path in Get-CodexSessionFiles -SessionRoot $SessionRoot) {
+    foreach ($Path in Get-CodexSessionFiles -Workspace $WorkspacePath -SessionRoot $SessionRoot) {
         $FilesBefore[$Path] = $true
     }
 
@@ -107,10 +100,16 @@ function Invoke-CodexRoleSession {
             $ErrorActionPreference = 'Continue'
             $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             $global:OutputEncoding = $Utf8NoBom
-            $EventWriter = New-Object System.IO.StreamWriter($EventsPath, $false, $Utf8NoBom)
+            $EventStream = [System.IO.File]::Open(
+                $EventsPath,
+                [System.IO.FileMode]::CreateNew,
+                [System.IO.FileAccess]::Write,
+                [System.IO.FileShare]::Read
+            )
+            $EventWriter = [System.IO.StreamWriter]::new($EventStream, $Utf8NoBom)
             try {
                 $Prompt |
-                    & codex @CodexArguments 2> $RawDiagnosticsPath |
+                    & $CodexExecutable @CodexArguments 2> $RawDiagnosticsPath |
                     ForEach-Object { $EventWriter.WriteLine([string]$_) }
                 $ExitCode = $LASTEXITCODE
             }
@@ -134,66 +133,67 @@ function Invoke-CodexRoleSession {
         }
     }
 
-    if (Test-Path -LiteralPath $RawDiagnosticsPath -PathType Leaf) {
-        Get-Content -LiteralPath $RawDiagnosticsPath |
-            Set-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath
-        Remove-Item -Force -LiteralPath $RawDiagnosticsPath
+    if (Test-CodexPathEntryExists -Path $RawDiagnosticsPath) {
+        $SafeRawDiagnosticsPath = Assert-CodexSafeRegularFile -Path $RawDiagnosticsPath -Label 'Raw diagnostics'
+        $SafeDiagnosticsPath = Assert-CodexSafeRegularFile -Path $DiagnosticsPath -Label 'Diagnostics'
+        $RawDiagnostics = [System.IO.File]::ReadAllText($SafeRawDiagnosticsPath)
+        [System.IO.File]::WriteAllText($SafeDiagnosticsPath, $RawDiagnostics, [System.Text.UTF8Encoding]::new($false))
+        Remove-Item -LiteralPath $SafeRawDiagnosticsPath -Force -ErrorAction Stop
     }
 
-    $EventValid = $true
-    $EventCount = 0
+    $EventValid = $false
     $ThreadId = ''
-    $LineNumber = 0
-    if (-not (Test-Path -LiteralPath $EventsPath -PathType Leaf)) {
-        $EventValid = $false
+    if (-not (Test-CodexPathEntryExists -Path $EventsPath)) {
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex emitted no JSON event artifact.'
     }
     else {
-        foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $EventsPath) {
-            $LineNumber++
-            if ([string]::IsNullOrWhiteSpace($Line)) {
-                continue
-            }
-            $EventCount++
-            try {
-                $Event = $Line | ConvertFrom-Json -ErrorAction Stop
-                if ($Event.type -eq 'thread.started' -and -not [string]::IsNullOrWhiteSpace([string]$Event.thread_id)) {
-                    $ThreadId = [string]$Event.thread_id
-                }
-            }
-            catch {
-                $EventValid = $false
-                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Invalid JSON stdout line $LineNumber."
-            }
-        }
-    }
-    if ($EventCount -eq 0) {
-        $EventValid = $false
-        Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex emitted no nonblank JSON events.'
-    }
-    if ([string]::IsNullOrWhiteSpace($ThreadId)) {
-        $EventValid = $false
-        Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex did not emit a thread.started ID.'
+        $EventResult = Test-CodexEventStream -EventsPath $EventsPath -DiagnosticsPath $DiagnosticsPath
+        $EventValid = [bool]$EventResult.valid
+        $ThreadId = [string]$EventResult.thread_id
     }
 
     $FinalValid = $false
-    if (Test-Path -LiteralPath $FinalPath -PathType Leaf) {
-        $FinalContent = Get-Content -Raw -Encoding UTF8 -LiteralPath $FinalPath
+    if (Test-CodexPathEntryExists -Path $FinalPath) {
+        $SafeFinalPath = Assert-CodexSafeRegularFile -Path $FinalPath -Label 'Final response'
+        $FinalContent = Get-Content -Raw -Encoding UTF8 -LiteralPath $SafeFinalPath
         $FinalValid = -not [string]::IsNullOrWhiteSpace($FinalContent)
     }
     if (-not $FinalValid) {
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex final response is missing or blank.'
     }
 
+    $Failure = ''
+    if (-not $EventValid) {
+        $Failure = 'Codex JSON event validation failed.'
+    }
+    if (-not $FinalValid -and [string]::IsNullOrWhiteSpace($Failure)) {
+        $Failure = 'Codex final response is missing or blank.'
+    }
+
+    $SafeDiagnosticsPath = Assert-CodexSafeRegularFile -Path $DiagnosticsPath -Label 'Diagnostics'
+    $DiagnosticsLineCountBeforeRollout = @(
+        Get-Content -Encoding UTF8 -LiteralPath $SafeDiagnosticsPath
+    ).Count
     $Rollout = $null
     if (-not [string]::IsNullOrWhiteSpace($ThreadId)) {
         $Rollout = Get-CodexPersistedRollout `
+            -Workspace $WorkspacePath `
             -SessionRoot $SessionRoot `
             -FilesBefore $FilesBefore `
             -ThreadId $ThreadId `
             -DiagnosticsPath $DiagnosticsPath
     }
     if (-not $Rollout) {
+        $SafeDiagnosticsPath = Assert-CodexSafeRegularFile -Path $DiagnosticsPath -Label 'Diagnostics'
+        $RolloutFailure = @(
+            Get-Content -Encoding UTF8 -LiteralPath $SafeDiagnosticsPath |
+                Select-Object -Skip $DiagnosticsLineCountBeforeRollout |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                Select-Object -First 1
+        )
+        if ($RolloutFailure.Count -gt 0 -and [string]::IsNullOrWhiteSpace($Failure)) {
+            $Failure = [string]$RolloutFailure[0]
+        }
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Persisted role rollout was not found.'
     }
 
@@ -208,6 +208,9 @@ function Invoke-CodexRoleSession {
     )
     if (-not $TupleValid) {
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Persisted role tuple does not match the role contract.'
+        if ([string]::IsNullOrWhiteSpace($Failure)) {
+            $Failure = 'Persisted role tuple does not match the role contract.'
+        }
     }
     $RolloutValid = (
         $null -ne $Rollout -and
@@ -218,9 +221,18 @@ function Invoke-CodexRoleSession {
     )
     if ($Rollout -and $Completion -ne 'task_complete') {
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role completion is '$Completion'."
+        if ([string]::IsNullOrWhiteSpace($Failure)) {
+            $Failure = "Persisted role completion is '$Completion'."
+        }
     }
     if ($ExitCode -ne 0) {
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Codex exited with code $ExitCode."
+        if ([string]::IsNullOrWhiteSpace($Failure)) {
+            $Failure = "Codex exited with code $ExitCode."
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Failure) -and -not ($ExitCode -eq 0 -and $EventValid -and $FinalValid -and $RolloutValid)) {
+        $Failure = 'Role session validation failed.'
     }
 
     return [pscustomobject]@{
@@ -232,6 +244,7 @@ function Invoke-CodexRoleSession {
         completion = $Completion
         exit_code = $ExitCode
         valid = [bool]($ExitCode -eq 0 -and $EventValid -and $FinalValid -and $RolloutValid)
+        failure = $Failure
         events = $EventsPath
         diagnostics = $DiagnosticsPath
         final = $FinalPath

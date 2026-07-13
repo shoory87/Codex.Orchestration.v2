@@ -43,7 +43,7 @@ class WrapperRouteTests(WrapperTestCase):
     def test_accepts_only_exact_base_routes_in_sequential_order(self) -> None:
         for route in VALID_ROUTES:
             with self.subTest(route=route):
-                output = self.root / "work" / ("-".join(route))
+                output = self.artifact_path("-".join(route))
 
                 result = self._route_result(self.run_route(route, output_directory=output))
                 dispatches = self._read_jsonl(result["dispatches"])
@@ -75,7 +75,7 @@ class WrapperRouteTests(WrapperTestCase):
                 self.assertIn("route", process.stderr.lower())
 
     def test_hands_completed_results_forward_with_role_labels(self) -> None:
-        output = self.root / "work" / "context"
+        output = self.artifact_path("context")
 
         result = self._route_result(
             self.run_route(("deep-reasoner", "worker", "reviewer"), output_directory=output)
@@ -93,7 +93,7 @@ class WrapperRouteTests(WrapperTestCase):
         self.assertTrue(result["success"])
 
     def test_approval_uses_last_worker_result_and_aggregates_evidence(self) -> None:
-        output = self.root / "work" / "approved"
+        output = self.artifact_path("approved")
 
         result = self._route_result(
             self.run_route(
@@ -120,9 +120,11 @@ class WrapperRouteTests(WrapperTestCase):
                 "completed_at",
                 "completion",
                 "exit_code",
+                "failure",
                 "source_rollout",
             },
         )
+        self.assertEqual(dispatches[0]["failure"], "")
         self.assertFalse(events.startswith(codecs.BOM_UTF8))
         self.assertTrue(all(json.loads(line) for line in events.decode("utf-8").splitlines()))
         self.assertNotIn("stub diagnostic", events.decode("utf-8"))
@@ -134,7 +136,7 @@ class WrapperRouteTests(WrapperTestCase):
         )
 
     def test_performs_exactly_one_successful_recovery_cycle(self) -> None:
-        output = self.root / "work" / "recovery"
+        output = self.artifact_path("recovery")
         task = "Repair the greeting behavior."
 
         result = self._route_result(
@@ -161,7 +163,7 @@ class WrapperRouteTests(WrapperTestCase):
         self.assertEqual(Path(result["final"]).read_text(encoding="utf-8").strip(), "WORKER_STUB_OK_2")
 
     def test_second_rejection_fails_after_four_dispatches(self) -> None:
-        output = self.root / "work" / "rejected"
+        output = self.artifact_path("rejected")
 
         result = self._route_result(
             self.run_route(
@@ -190,7 +192,7 @@ class WrapperRouteTests(WrapperTestCase):
         self.assertIn("reviewer", Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower())
 
     def test_route_artifacts_are_confined_to_owned_output(self) -> None:
-        output = self.root / "work" / "owned-route"
+        output = self.artifact_path("owned-route")
 
         result = self._route_result(self.run_route(("runner",), output_directory=output))
 
@@ -199,3 +201,15 @@ class WrapperRouteTests(WrapperTestCase):
             self.assertTrue(Path(result[field]).resolve().is_relative_to(owned), field)
         summary = json.loads(Path(result["route_summary"]).read_text(encoding="utf-8"))
         self.assertEqual(summary, result)
+
+    def test_rejects_existing_and_workspace_contained_output_before_dispatch(self) -> None:
+        existing = self.artifact_path("existing-route-output")
+        existing.mkdir()
+        workspace_contained = self.root / "work" / "controller-route-output"
+
+        for output in (existing, workspace_contained):
+            with self.subTest(output=output):
+                result = self.run_route(("runner",), output_directory=output)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(output.joinpath("dispatch-01-runner", "captured-invocation.json").exists())
