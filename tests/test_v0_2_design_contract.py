@@ -13,6 +13,7 @@ from types import ModuleType
 from unittest.mock import patch
 
 from tests.wrapper_test_support import ROOT, WrapperTestCase
+from tests.plugin_legacy_test_support import RecordingInvoker, role_catalog
 
 
 PYTHON_ENTRYPOINT = (
@@ -69,7 +70,7 @@ STAGE_INPUT_MATRIX = {
 def load_python_entrypoint() -> ModuleType:
     spec = importlib.util.spec_from_file_location("v0_2_legacy_entrypoint", PYTHON_ENTRYPOINT)
     if spec is None or spec.loader is None:
-        raise RuntimeError("Python orchestration entrypoint could not be loaded")
+        raise AssertionError("Python orchestration entrypoint could not be loaded")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -82,21 +83,16 @@ class PythonLegacyCharacterizationTests(unittest.TestCase):
 
         self.assertEqual(
             module.ROUTES,
-            {
-                "runner": ("runner",),
-                "worker,reviewer": ("worker", "reviewer"),
-                "deep-reasoner,worker,reviewer": (
-                    "deep-reasoner",
-                    "worker",
-                    "reviewer",
-                ),
-            },
+            ("runner", "worker,reviewer", "deep-reasoner,worker,reviewer", "orchestrated"),
         )
-        roles = module.load_roles(ROOT, None)
+        from orchestration_legacy import load_python_legacy_role_catalog
+        from orchestration_config import RoleName
+
+        roles = load_python_legacy_role_catalog(ROOT, None)
         self.assertEqual(
             {
-                name: (role.model, role.reasoning_effort, role.sandbox)
-                for name, role in roles.items()
+                role.name.value: (role.model, role.reasoning_effort, role.sandbox)
+                for role in (roles.get(name) for name in RoleName)
             },
             {
                 "deep-reasoner": ("gpt-5.6-sol", "xhigh", "read-only"),
@@ -108,6 +104,8 @@ class PythonLegacyCharacterizationTests(unittest.TestCase):
 
     def test_explicit_config_precedes_workspace_config(self) -> None:
         module = load_python_entrypoint()
+        from orchestration_config import RoleName
+        from orchestration_legacy import load_python_legacy_role_catalog
 
         with tempfile.TemporaryDirectory() as raw_directory:
             workspace = Path(raw_directory)
@@ -121,49 +119,35 @@ class PythonLegacyCharacterizationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            self.assertEqual(module.load_roles(workspace, None)["runner"].reasoning_effort, "medium")
             self.assertEqual(
-                module.load_roles(workspace, explicit)["runner"].reasoning_effort,
+                load_python_legacy_role_catalog(workspace, None).get(RoleName.RUNNER).reasoning_effort,
+                "medium",
+            )
+            self.assertEqual(
+                load_python_legacy_role_catalog(workspace, explicit).get(RoleName.RUNNER).reasoning_effort,
                 "high",
             )
 
     def test_same_task_dispatches_and_child_failure_exit_are_stable(self) -> None:
-        module = load_python_entrypoint()
+        from orchestration_legacy import LegacyRequest, run_python_legacy
+        from orchestration_session_types import CodexExecutable
+
         task = "Keep this exact task for every legacy role."
-        completed = (
-            subprocess.CompletedProcess(args=("codex",), returncode=0, stdout="{}\n", stderr=""),
-            subprocess.CompletedProcess(args=("codex",), returncode=7, stdout="{}\n", stderr="boom"),
-        )
 
         with tempfile.TemporaryDirectory() as raw_directory:
             root = Path(raw_directory)
             output = root / "output"
-            argv = [
-                str(PYTHON_ENTRYPOINT),
-                "--workspace",
-                str(root),
-                "--route",
-                "worker,reviewer",
-                "--task",
-                task,
-                "--output-directory",
-                str(output),
-            ]
-            stdout = io.StringIO()
-            with (
-                patch.object(sys, "argv", argv),
-                patch.object(module.subprocess, "run", side_effect=completed) as run,
-                redirect_stdout(stdout),
-            ):
-                exit_code = module.main()
+            invoker = RecordingInvoker(fail_at=2)
+            result = run_python_legacy(
+                LegacyRequest(root, output, "worker,reviewer", task, CodexExecutable("codex", ())),
+                role_catalog(),
+                invoker,
+            )
 
-        parsed = json.loads(stdout.getvalue())
-        self.assertEqual(exit_code, 1)
-        self.assertEqual(set(parsed), {"dispatches"})
-        self.assertEqual([item["role"] for item in parsed["dispatches"]], ["worker", "reviewer"])
-        self.assertEqual([item["exit_code"] for item in parsed["dispatches"]], [0, 7])
-        self.assertEqual(run.call_count, 2)
-        self.assertTrue(all(f"Original task:\n{task}\n" in call.kwargs["input"] for call in run.call_args_list))
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual([item.role for item in result.dispatches], ["worker", "reviewer"])
+        self.assertEqual([item.exit_code for item in result.dispatches], [0, 7])
+        self.assertEqual([str(request.task) for request in invoker.requests], [task, task])
 
 
 class PowerShellLegacyCharacterizationTests(WrapperTestCase):

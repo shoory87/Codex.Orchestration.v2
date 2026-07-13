@@ -46,6 +46,7 @@ class CodexExecutable:
 
     command: str
     prefix: tuple[str, ...]
+    windows_batch: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

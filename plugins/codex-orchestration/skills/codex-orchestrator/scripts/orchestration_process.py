@@ -88,7 +88,7 @@ def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
         process.kill()
 
 
-def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str]:
+def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str] | str:
     """Build the exact strict-config Codex exec argv."""
     arguments = [
         request.codex_executable.command,
@@ -101,6 +101,15 @@ def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str]:
     if paths.schema is not None:
         arguments.extend(("--output-schema", str(paths.schema)))
     arguments.extend(("--output-last-message", str(paths.final), "-"))
+    if request.codex_executable.windows_batch is not None:
+        batch = subprocess.list2cmdline([request.codex_executable.windows_batch])
+        if not batch.startswith('"'):
+            batch = f'"{batch}"'
+        child = " ".join((batch, subprocess.list2cmdline(arguments[1:])))
+        launcher = subprocess.list2cmdline(
+            [request.codex_executable.command, "/d", "/s", "/c"]
+        )
+        return f'{launcher} "{child}"'
     return arguments
 
 

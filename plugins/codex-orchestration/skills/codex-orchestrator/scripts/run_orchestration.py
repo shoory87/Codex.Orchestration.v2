@@ -35,6 +35,7 @@ class CliInputs:
     task: str
     role_config: Path | None
     research_scope: str
+    compatibility_profile: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,13 +67,18 @@ def _terminal_failure(exit_code: int, output: Path, failure: str) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a bounded Codex orchestration route.")
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--route", choices=ROUTES, required=True)
+    parser.add_argument("--route", required=True, metavar="{" + ",".join(ROUTES) + "}")
     tasks = parser.add_mutually_exclusive_group(required=True)
     tasks.add_argument("--task")
     tasks.add_argument("--task-file", type=Path)
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--role-config", type=Path)
     parser.add_argument("--research-scope", choices=("local", "web"), default="local")
+    parser.add_argument(
+        "--compatibility-profile",
+        choices=("powershell-legacy",),
+        help=argparse.SUPPRESS,
+    )
     return parser
 
 
@@ -102,13 +108,19 @@ def _inputs(namespace: argparse.Namespace) -> CliInputs:
         raise CliError("--workspace must be an existing directory") from error
     if not workspace.is_dir():
         raise CliError("--workspace must be an existing directory")
+    route = namespace.route
+    if namespace.compatibility_profile == "powershell-legacy":
+        route = ",".join(component.strip() for component in route.split(","))
+    if route not in ROUTES:
+        raise CliError(f"unsupported route: {route!r}")
     return CliInputs(
         workspace,
         namespace.output_directory,
-        namespace.route,
+        route,
         _read_task(namespace.task, namespace.task_file),
         namespace.role_config,
         namespace.research_scope,
+        namespace.compatibility_profile,
     )
 
 
@@ -132,6 +144,7 @@ def main() -> int:  # noqa: BROAD_EXCEPT_OK - sole CLI boundary redacts unexpect
                 inputs.task,
                 inputs.role_config,
                 ResearchScope(inputs.research_scope),
+                inputs.compatibility_profile,
             )
         )
     except CliError as error:

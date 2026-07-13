@@ -149,6 +149,7 @@ foreach ($Name in $ProtectedNames) {
         task_prompt: str = "Complete the requested task.",
         output_directory: Path | None = None,
         environment: dict[str, str] | None = None,
+        research_scope: str = "local",
     ) -> subprocess.CompletedProcess[str]:
         output = output_directory or self.root / "work" / "route-output"
         command = (
@@ -157,7 +158,7 @@ foreach ($Name in $ProtectedNames) {
             "-ExecutionPolicy",
             "Bypass",
             "-File",
-            str(ROUTE_CONTROLLER),
+            str(self.root / "scripts" / ROUTE_CONTROLLER.name),
             "-Workspace",
             str(self.root),
             "-Route",
@@ -166,6 +167,8 @@ foreach ($Name in $ProtectedNames) {
             task_prompt,
             "-OutputDirectory",
             str(output),
+            "-ResearchScope",
+            research_scope,
         )
         process_environment = os.environ.copy()
         process_environment["PATH"] = str(self.bin_dir) + os.pathsep + process_environment["PATH"]

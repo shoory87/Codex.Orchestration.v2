@@ -36,6 +36,7 @@ WRAPPER_FILES = (
     ROOT / "scripts" / "Invoke-CodexOrchestration.ps1",
 )
 REVIEWER_SCHEMA = ROOT / "schemas" / "reviewer-output.schema.json"
+PLUGIN_RUNTIME = ROOT / "plugins" / "codex-orchestration"
 ARTIFACT_FAULT_WRAPPER = ROOT / "tests" / "fixtures" / "pilot_artifact_fault_wrapper.ps1"
 STUB = ROOT / "tests" / "fixtures" / "codex_stub.py"
 PROMPT_DIR = ROOT / "tests" / "pilot-prompts"
@@ -75,6 +76,7 @@ class PilotEvaluationTestCase(unittest.TestCase):
             shutil.copy2(runner_helper, self.root / "scripts" / runner_helper.name)
         for wrapper_file in WRAPPER_FILES:
             shutil.copy2(wrapper_file, self.root / "scripts" / wrapper_file.name)
+        shutil.copytree(PLUGIN_RUNTIME, self.root / "plugins" / "codex-orchestration")
         (self.root / "schemas").mkdir()
         shutil.copy2(REVIEWER_SCHEMA, self.root / "schemas" / REVIEWER_SCHEMA.name)
         (self.root / "scripts" / "validate_orchestration.py").write_text(
