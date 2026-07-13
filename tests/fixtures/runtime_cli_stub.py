@@ -57,6 +57,9 @@ def write_rollout(arguments: list[str], thread_id: str) -> None:
 
 def main() -> int:
     arguments = sys.argv[1:]
+    capture = os.environ.get("CAPTURE")
+    if capture is not None:
+        Path(capture).write_text(json.dumps(arguments), encoding="utf-8")
     sys.stdin.reconfigure(encoding="utf-8", errors="strict")
     prompt = sys.stdin.read()
     final = Path(option(arguments, "--output-last-message"))

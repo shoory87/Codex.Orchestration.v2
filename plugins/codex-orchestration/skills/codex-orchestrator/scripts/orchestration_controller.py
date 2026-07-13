@@ -6,7 +6,7 @@ import json
 import os
 from dataclasses import asdict
 from pathlib import Path
-from typing import assert_never
+from typing import Final, assert_never
 
 from orchestration_contract_models import JsonValue
 from orchestration_controller_types import (
@@ -75,6 +75,9 @@ from orchestration_supervised import (
 from orchestration_supervised_types import DispatchSpec
 
 
+INTERNAL_FAILURE: Final = "internal controller failure"
+
+
 def run_orchestration(request: OrchestrationRequest) -> ControllerResult:
     """Run exactly six stages or one bounded eight-stage correction route."""
     try:
@@ -124,10 +127,10 @@ def run_orchestration(request: OrchestrationRequest) -> ControllerResult:
         _safe_blank(final_path)
         _terminal_manifest(store, EXIT_PAYLOAD, state.records, str(error))
         return _result(root, EXIT_PAYLOAD, state.records, str(error))
-    except Exception as error:  # noqa: BROAD_EXCEPT_OK - public controller boundary maps internal defects.
+    except Exception:  # noqa: BROAD_EXCEPT_OK - public controller boundary redacts internal defects.
         _safe_blank(final_path)
-        _terminal_manifest(store, EXIT_INTERNAL, state.records, str(error))
-        return _result(root, EXIT_INTERNAL, state.records, str(error))
+        _terminal_manifest(store, EXIT_INTERNAL, state.records, INTERNAL_FAILURE)
+        return _result(root, EXIT_INTERNAL, state.records, INTERNAL_FAILURE)
 
 
 def _dispatch_once(

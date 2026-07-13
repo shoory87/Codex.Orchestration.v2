@@ -84,6 +84,41 @@ class WrapperPythonAdapterTests(WrapperTestCase):
         self.assertTrue(payload["success"])
         self.assertFalse(marker.exists(), "cmd.exe interpreted metacharacters from the launcher path")
 
+    def test_cmd_never_expands_metacharacters_from_workspace_or_output_paths(self) -> None:
+        marker = self.root / "INJECTED_F2_PATH"
+        payload = '" & mkdir INJECTED_F2_PATH & rem "'
+        output = self.root / "work" / "%F2_OUTPUT_PAYLOAD%"
+
+        completed = self.run_route(
+            ("runner",),
+            output_directory=output,
+            environment={"F2_OUTPUT_PAYLOAD": payload},
+        )
+
+        summary = json.loads(completed.stdout)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(summary["success"])
+        self.assertFalse(marker.exists(), "cmd.exe expanded a metacharacter-bearing path")
+
+    def test_cmd_never_expands_metacharacters_from_workspace_path(self) -> None:
+        marker = self.root / "INJECTED_F2_WORKSPACE"
+        workspace = self.root / "%F2_WORKSPACE_PAYLOAD%"
+        workspace.mkdir()
+        shutil.copytree(self.root / ".codex", workspace / ".codex")
+        shutil.copytree(self.root / "schemas", workspace / "schemas")
+        payload = '" & mkdir INJECTED_F2_WORKSPACE & rem "'
+
+        completed = self.run_route(
+            ("runner",),
+            workspace=workspace,
+            environment={"F2_WORKSPACE_PAYLOAD": payload},
+        )
+
+        summary = json.loads(completed.stdout)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(summary["success"])
+        self.assertFalse(marker.exists(), "cmd.exe expanded a metacharacter-bearing workspace")
+
     def test_orchestrated_adapter_uses_canonical_route_and_scope(self) -> None:
         runtime = self.root / "exec"
         shutil.copy2(RUNTIME_STUB, runtime)

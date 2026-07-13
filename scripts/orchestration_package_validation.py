@@ -23,6 +23,7 @@ RUNTIME_MODULES: Final = (
     "orchestration_controller",
     "orchestration_controller_types",
     "orchestration_engine",
+    "orchestration_executable",
     "orchestration_legacy",
     "orchestration_legacy_contracts",
     "orchestration_legacy_powershell",

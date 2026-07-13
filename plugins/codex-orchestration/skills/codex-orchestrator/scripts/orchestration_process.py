@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import assert_never
 
 from orchestration_session_types import (
+    SessionInvocationError,
     SessionRequest,
     SessionStdoutError,
     ThreadId,
@@ -88,8 +89,13 @@ def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
         process.kill()
 
 
-def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str] | str:
+def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str]:
     """Build the exact strict-config Codex exec argv."""
+    if request.codex_executable.windows_batch is not None:
+        raise SessionInvocationError(
+            request.codex_executable.command,
+            "batch launchers must be resolved before invocation",
+        )
     arguments = [
         request.codex_executable.command,
         *request.codex_executable.prefix,
@@ -101,15 +107,6 @@ def build_arguments(request: SessionRequest, paths: ProcessPaths) -> list[str] |
     if paths.schema is not None:
         arguments.extend(("--output-schema", str(paths.schema)))
     arguments.extend(("--output-last-message", str(paths.final), "-"))
-    if request.codex_executable.windows_batch is not None:
-        batch = subprocess.list2cmdline([request.codex_executable.windows_batch])
-        if not batch.startswith('"'):
-            batch = f'"{batch}"'
-        child = " ".join((batch, subprocess.list2cmdline(arguments[1:])))
-        launcher = subprocess.list2cmdline(
-            [request.codex_executable.command, "/d", "/s", "/c"]
-        )
-        return f'{launcher} "{child}"'
     return arguments
 
 

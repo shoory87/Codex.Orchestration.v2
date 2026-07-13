@@ -3,10 +3,12 @@ from __future__ import annotations
 import sys
 import json
 import hashlib
+import io
 import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Final
 from unittest.mock import patch
@@ -21,6 +23,7 @@ from orchestration_config import load_role_catalog  # noqa: E402
 from orchestration_contract_models import ResearchScope  # noqa: E402
 from orchestration_controller import (  # noqa: E402
     EXIT_ADJUDICATION,
+    EXIT_INTERNAL,
     EXIT_PAYLOAD,
     EXIT_SAFETY,
     EXIT_SESSION,
@@ -197,6 +200,37 @@ class OrchestratedControllerTests(unittest.TestCase):
         self.assertEqual(result.exit_code, EXIT_SESSION)
         self.assertEqual(len(result.dispatches), 0)
         self.assertEqual(result.final_path.read_bytes(), b"")
+
+    def test_unexpected_controller_failure_redacts_exception_detail_everywhere(self) -> None:
+        secret = "DO_NOT_DISCLOSE_F2_CONTROLLER_SECRET"
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+
+        with (
+            patch(
+                "orchestration_controller.invoke_role_session",
+                side_effect=RuntimeError(secret),
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            result = self.execute({}, "unexpected-redaction")
+
+        manifest = result.manifest_path.read_text(encoding="utf-8")
+        manifest_document = json.loads(manifest)
+        aggregate = "\n".join(
+            (
+                result.failure,
+                manifest,
+                result.final_path.read_text(encoding="utf-8"),
+                stdout.getvalue(),
+                stderr.getvalue(),
+            )
+        )
+        self.assertEqual(result.exit_code, EXIT_INTERNAL)
+        self.assertEqual(result.failure, "internal controller failure")
+        self.assertEqual(manifest_document["failure"], "internal controller failure")
+        self.assertNotIn(secret, aggregate)
 
     def test_provenance_store_rejects_attempt_inconsistent_with_stage(self) -> None:
         # Given: an attempt-one envelope falsely labeled as the second worker stage.

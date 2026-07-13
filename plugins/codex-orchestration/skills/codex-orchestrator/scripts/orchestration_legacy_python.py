@@ -58,6 +58,11 @@ def _terminate(process: subprocess.Popen[str]) -> None:
 
 def invoke_python_legacy(request: SessionRequest) -> SessionResult:
     """Invoke a child using only the original Python legacy success contract."""
+    if request.codex_executable.windows_batch is not None:
+        raise SessionInvocationError(
+            request.codex_executable.command,
+            "batch launchers must be resolved before invocation",
+        )
     output = Path(request.output_directory)
     output.mkdir(parents=True, exist_ok=True)
     events = output / "events.jsonl"

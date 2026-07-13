@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -20,6 +18,7 @@ from orchestration_config import (
 from orchestration_contract_models import ResearchScope
 from orchestration_controller import run_orchestration
 from orchestration_controller_types import EXIT_INTERNAL, OrchestrationRequest
+from orchestration_executable import resolve_codex_executable
 from orchestration_legacy import (
     LegacyRequest,
     load_powershell_role_catalog,
@@ -29,7 +28,6 @@ from orchestration_legacy import (
 )
 from orchestration_session import invoke_role_session
 from orchestration_legacy_powershell import PowerShellLegacyResult
-from orchestration_session_types import CodexExecutable
 from orchestration_schema_validation import SCHEMA_DIRECTORY, SCHEMA_FILENAMES
 
 
@@ -133,16 +131,7 @@ def _normalize_powershell_result(
 
 def execute(request: RuntimeRequest) -> RuntimeResult:
     """Execute one exact public route using its compatibility profile."""
-    resolved_codex = shutil.which("codex") or "codex"
-    executable = (
-        CodexExecutable(
-            os.environ.get("COMSPEC", "cmd.exe"),
-            (),
-            resolved_codex,
-        )
-        if os.name == "nt" and Path(resolved_codex).suffix.lower() in {".cmd", ".bat"}
-        else CodexExecutable(resolved_codex, ())
-    )
+    executable = resolve_codex_executable()
     match request.route:
         case RuntimeRoute.RUNNER | RuntimeRoute.WORKER_REVIEWER | RuntimeRoute.DEEP_WORKER_REVIEWER:
             if request.compatibility_profile == "powershell-legacy":
