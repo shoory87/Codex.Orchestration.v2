@@ -1,7 +1,7 @@
 {
   "name": "codex-orchestration",
-  "version": "0.1.0",
-  "description": "Verified, role-based Codex orchestration for bounded repository work.",
+  "version": "0.1.0-beta.1",
+  "description": "Public-beta role-based Codex orchestration for bounded repository work.",
   "author": {
     "name": "shoory87",
     "url": "https://github.com/shoory87"
@@ -12,8 +12,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Codex Orchestration",
-    "shortDescription": "Run verified role-based repository work.",
-    "longDescription": "Coordinate explicit Codex roles with per-project model overrides and sandbox boundaries.",
+    "shortDescription": "Run explicit public-beta role-based repository work.",
+    "longDescription": "Coordinate explicit Codex roles with per-project model and reasoning overrides plus fixed sandbox boundaries.",
     "developerName": "shoory87",
     "category": "Productivity",
     "capabilities": ["Read", "Write"],

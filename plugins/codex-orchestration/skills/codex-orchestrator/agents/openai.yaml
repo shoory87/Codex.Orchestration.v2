@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex Orchestrator"
-  short_description: "Route bounded Codex work through verified roles."
-  default_prompt: "Use -orchestrator to plan, implement, and independently review this bounded change."
+  short_description: "Route bounded public-beta Codex work through explicit roles."
+  default_prompt: "Use $codex-orchestrator to plan, implement, and independently review this bounded change."
