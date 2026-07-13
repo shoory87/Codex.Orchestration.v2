@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "stage": "final_report",
+  "status": "completed",
+  "user_summary": "Supervised contracts are implemented",
+  "changed_files": ["plugins/codex-orchestration/skills/codex-orchestrator/scripts/orchestration_contracts.py"],
+  "verification_evidence": [{"claim": "Focused tests pass", "source_artifact": "reviewer-result.json", "confidence": "verified"}],
+  "risks": [],
+  "next_actions": []
+}

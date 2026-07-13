@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Orchestrator v0.2"
+  short_description: "Route bounded Codex work through verified roles."
+  default_prompt: "Use $codex-orchestrator-v2 to plan, research, implement, and independently review this bounded change."

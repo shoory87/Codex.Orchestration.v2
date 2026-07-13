@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "stage": "reviewer_result",
+  "status": "completed",
+  "verdict": "approved",
+  "summary": "Contract behavior verified",
+  "findings": [{"severity": "low", "path": "tests/test_orchestrated_contracts.py", "message": "Coverage is focused"}],
+  "required_fixes": [],
+  "validation_gaps": [],
+  "verified_evidence": [{"claim": "Focused tests pass", "source": "worker_result:command_results:0"}]
+}

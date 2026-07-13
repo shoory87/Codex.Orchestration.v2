@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+work/
+*.log
+.omo/
+.codex-remote-attachments/

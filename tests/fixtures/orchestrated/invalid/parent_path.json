@@ -1,0 +1,1 @@
+{"schema_version":1,"stage":"worker_result","status":"completed","summary":"bad path","changed_files":["../outside"],"command_results":[{"command":"test","exit_code":0,"summary":"passed"}],"remaining_risks":[]}

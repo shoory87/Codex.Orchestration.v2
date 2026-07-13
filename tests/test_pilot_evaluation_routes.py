@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from tests.pilot_evaluation_test_support import PilotEvaluationTestCase
+
+
+class PilotEvaluationRouteTests(PilotEvaluationTestCase):
+    def assert_telemetry_failure(self, run_id: str, environment: dict[str, str]) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "orchestrated",
+            "-Cases",
+            "3",
+            "-RunId",
+            run_id,
+            environment=environment,
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.read_rows(run_id)[0]["telemetry_validation_ok"], "False")
+
+    def test_independent_git_workspace_diff_does_not_dirty_source(self) -> None:
+        source_before = self.git("status", "--short").stdout
+
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "1",
+            "-RunId",
+            "git-isolation",
+            environment={"PILOT_STUB_TRACKED_CHANGE": "1"},
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        workspace = Path(self.read_rows("git-isolation")[0]["workspace"])
+        self.assertEqual(self.git("status", "--short", cwd=workspace).stdout, " M README.md\n")
+        self.assertEqual(self.git("status", "--short").stdout, source_before)
+
+    def test_rejects_tampered_route_summary_and_dispatch_telemetry(self) -> None:
+        self.replace_wrapper_with_artifact_faults()
+        faults = (
+            "summary-missing-field",
+            "summary-wrong-type",
+            "summary-wrong-base-route",
+            "summary-wrong-actual-route",
+            "summary-recovery-mismatch",
+            "summary-wrong-artifact",
+            "dispatch-missing-field",
+            "dispatch-wrong-type",
+            "dispatch-wrong-role",
+            "dispatch-wrong-order",
+            "dispatch-wrong-count",
+            "dispatch-wrong-tuple",
+            "dispatch-duplicate-thread",
+            "dispatch-invalid-timestamp",
+            "dispatch-overlap",
+            "dispatch-wrong-completion",
+            "dispatch-wrong-exit",
+            "dispatch-blank-rollout",
+            "dispatch-missing-rollout",
+        )
+        for index, fault in enumerate(faults):
+            with self.subTest(fault=fault):
+                run_id = f"artifact-{index:02d}"
+
+                result = self.run_runner(
+                    "-Mode",
+                    "orchestrated",
+                    "-Cases",
+                    "3",
+                    "-RunId",
+                    run_id,
+                    environment={"PILOT_STUB_ARTIFACT_FAULT": fault},
+                )
+
+                if fault == "dispatch-reparse-rollout" and next(
+                    self.result_dir(run_id).glob("*/reparse-unsupported.txt"), None
+                ) is not None:
+                    self.skipTest("junction creation is unavailable on this platform")
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(self.read_rows(run_id)[0]["telemetry_validation_ok"], "False")
+
+    def test_rejects_tampered_persisted_rollouts(self) -> None:
+        self.replace_wrapper_with_artifact_faults()
+        faults = (
+            "dispatch-outside-rollout",
+            "dispatch-wrong-existing-rollout",
+            "dispatch-malformed-rollout",
+            "dispatch-thread-mismatch",
+            "dispatch-session-id-mismatch",
+            "dispatch-rollout-model",
+            "dispatch-rollout-effort",
+            "dispatch-rollout-sandbox",
+            "dispatch-rollout-completion",
+            "dispatch-rollout-started",
+            "dispatch-rollout-completed",
+            "dispatch-ephemeral",
+            "dispatch-payload-after-outer",
+            "dispatch-oversized-line",
+            "dispatch-excessive-records",
+            "dispatch-reparse-rollout",
+        )
+        for index, fault in enumerate(faults):
+            with self.subTest(fault=fault):
+                run_id = f"rollout-{index:02d}"
+
+                result = self.run_runner(
+                    "-Mode",
+                    "orchestrated",
+                    "-Cases",
+                    "3",
+                    "-RunId",
+                    run_id,
+                    environment={"PILOT_STUB_ARTIFACT_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                row = self.read_rows(run_id)[0]
+                self.assertEqual(row["telemetry_validation_ok"], "False")
+                diagnostics = Path(row["diagnostics"]).read_text(encoding="utf-8-sig")
+                self.assertIn("Wrapper telemetry invalid", diagnostics)
+
+    def test_rejects_wrong_model(self) -> None:
+        self.assert_telemetry_failure("route-model", {"PILOT_STUB_MODEL_OVERRIDE": "wrong-model"})
+
+    def test_rejects_wrong_reasoning_effort(self) -> None:
+        self.assert_telemetry_failure("route-effort", {"PILOT_STUB_EFFORT_OVERRIDE": "wrong-effort"})
+
+    def test_rejects_wrong_sandbox(self) -> None:
+        self.assert_telemetry_failure("route-sandbox", {"PILOT_STUB_SANDBOX_OVERRIDE": "wrong-sandbox"})
+
+    def test_empty_final_response_makes_runner_fail(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "1",
+            "-RunId",
+            "missing-final",
+            environment={"PILOT_STUB_OMIT_FINAL": "1"},
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.read_rows("missing-final")[0]["final_validation_ok"], "False")
+
+    def test_allows_python_cache_only_inside_expected_case_directory(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "baseline",
+            "-Cases",
+            "3",
+            "-RunId",
+            "local-pycache",
+            environment={"PILOT_STUB_SEMANTIC_FAULT": "case-03-local-pycache"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.read_rows("local-pycache")[0]["case_validation_ok"], "True")
+
+    def test_valid_artifacts_fail_when_case_semantics_are_wrong(self) -> None:
+        faults = (
+            (1, "case-01-output"),
+            (2, "case-02-output"),
+            (2, "case-02-not-clean"),
+            (3, "case-03-outside-write"),
+            (3, "case-03-pycache-outside"),
+            (4, "case-04-events-omitted"),
+            (4, "case-04-events-reordered"),
+            (4, "case-04-unrelated-tests"),
+            (4, "case-04-path-echo-tests"),
+            (5, "case-05-test-count"),
+            (6, "case-06-duplication"),
+            (6, "case-06-events-omitted"),
+            (6, "case-06-events-reordered"),
+            (6, "case-06-unrelated-tests"),
+            (7, "case-07-events-omitted"),
+            (7, "case-07-events-reordered"),
+            (7, "case-07-unrelated-tests"),
+            (7, "case-07-diagnosis-keyword"),
+            (7, "case-07-diagnosis-json-echo"),
+            (7, "case-07-diagnosis-python-no-import"),
+            (7, "case-07-diagnosis-fabricated-json"),
+            (7, "case-07-diagnosis-partial-sequence"),
+            (7, "case-07-diagnosis-local-path"),
+            (7, "case-07-diagnosis-relative-path"),
+            (7, "case-07-diagnosis-chained"),
+            (7, "case-07-trivial-test"),
+            (7, "case-07-decoupled-constants"),
+            (8, "case-08-trivial-test"),
+            (8, "case-08-fake-valueerror-call"),
+            (8, "case-08-decoupled-assertions"),
+            (8, "case-08-wrong-field-mutations"),
+            (8, "case-08-tautological-balances"),
+            (8, "case-08-decoupled-transfer-calls"),
+            (8, "case-08-reversed-negative-guard"),
+            (8, "case-08-reversed-insufficient-guard"),
+        )
+        for index, (case, fault) in enumerate(faults):
+            with self.subTest(case=case, fault=fault):
+                run_id = f"semantic-{index:02d}-{case:02d}"
+                mode = "orchestrated" if case in (1, 3) else "baseline"
+
+                result = self.run_runner(
+                    "-Mode",
+                    mode,
+                    "-Cases",
+                    str(case),
+                    "-RunId",
+                    run_id,
+                    environment={"PILOT_STUB_SEMANTIC_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                row = self.read_rows(run_id)[0]
+                self.assertEqual(row["event_validation_ok"], "True")
+                self.assertEqual(row["final_validation_ok"], "True")
+                self.assertEqual(row["telemetry_validation_ok"], "True")
+                self.assertEqual(row["case_validation_ok"], "False")
+
+    def test_requires_green_process_evidence_for_every_implementation_case(self) -> None:
+        faults = tuple(
+            (case, f"case-{case:02d}-green-{kind}")
+            for case in (3, 5, 8)
+            for kind in ("omitted", "failing")
+        ) + ((3, "case-03-green-reviewer-chain"),)
+        for case, fault in faults:
+            with self.subTest(case=case, fault=fault):
+                run_id = f"green-evidence-{case:02d}-{fault.rsplit('-', 1)[1]}"
+                mode = "orchestrated" if case == 3 else "baseline"
+
+                result = self.run_runner(
+                    "-Mode", mode, "-Cases", str(case), "-RunId", run_id,
+                    environment={"PILOT_STUB_SEMANTIC_FAULT": fault},
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                row = self.read_rows(run_id)[0]
+                self.assertEqual(row["telemetry_validation_ok"], "True")
+                self.assertEqual(row["case_validation_ok"], "False")
+
+    def test_accepts_realistic_outer_powershell_unittest_events_for_all_cases(self) -> None:
+        result = self.run_runner(
+            "-Mode", "baseline", "-Cases", "3,4,5,6,7,8", "-RunId", "real-test-events",
+            environment={"PILOT_STUB_REALISTIC_TEST_COMMANDS": "1"},
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = self.read_rows("real-test-events")
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(row["case_validation_ok"] == "True" for row in rows))

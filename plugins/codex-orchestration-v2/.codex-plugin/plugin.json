@@ -1,0 +1,22 @@
+{
+  "name": "codex-orchestration-v2",
+  "version": "0.2.0",
+  "description": "Verified, role-based Codex orchestration for bounded repository work.",
+  "author": {
+    "name": "shoory87",
+    "url": "https://github.com/shoory87"
+  },
+  "repository": "https://github.com/shoory87/Codex.Orchestration.v2",
+  "license": "MIT",
+  "keywords": ["codex", "orchestration", "review", "automation"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Codex Orchestration v0.2",
+    "shortDescription": "Run verified role-based repository work.",
+    "longDescription": "Coordinate legacy role routes or an opt-in supervised route with verified evidence and sandbox boundaries.",
+    "developerName": "shoory87",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "defaultPrompt": "Use $codex-orchestrator-v2 to implement and independently review this bounded change."
+  }
+}

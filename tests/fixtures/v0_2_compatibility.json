@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "entrypoint_route_matrix": {
+    "python": {
+      "runner": "python-legacy",
+      "worker,reviewer": "python-legacy",
+      "deep-reasoner,worker,reviewer": "python-legacy",
+      "orchestrated": "orchestrated-v1"
+    },
+    "powershell": {
+      "runner": "powershell-legacy",
+      "worker,reviewer": "powershell-legacy",
+      "deep-reasoner,worker,reviewer": "powershell-legacy",
+      "orchestrated": "orchestrated-v1"
+    }
+  },
+  "profiles": {
+    "python-legacy": {
+      "engine": "current-python-route-loop",
+      "config_source": "packaged-defaults-plus-one-optional-override",
+      "config_precedence": [
+        "packaged_defaults",
+        "explicit_--role-config_or_workspace_.codex-orchestration.toml"
+      ],
+      "prompt_context": "same-original-task-for-every-role",
+      "stdout_shape": ["dispatches"],
+      "artifacts": "per-dispatch-events-diagnostics-final",
+      "child_failure_exit": 1,
+      "usage_or_setup_failure": "nonzero"
+    },
+    "powershell-legacy": {
+      "engine": "current-powershell-controller",
+      "config_source": "workspace-.codex-agents-snapshotted-before-dispatch",
+      "prompt_context": "bounded-labeled-cumulative-upstream-context",
+      "stdout_shape": [
+        "success",
+        "base_route",
+        "actual_route",
+        "recovery_count",
+        "failure",
+        "workspace",
+        "output_directory",
+        "events",
+        "diagnostics",
+        "final",
+        "dispatches",
+        "route_summary"
+      ],
+      "artifacts": "aggregate-route-summary-events-diagnostics-final-dispatches-and-dispatch-directories",
+      "final_selection": "latest-non-reviewer-output-only-on-success",
+      "max_recovery_cycles": 1,
+      "route_failure_process_exit": 0,
+      "usage_or_setup_failure": "nonzero"
+    },
+    "orchestrated-v1": {
+      "engine": "packaged-python",
+      "entrypoints": ["python", "powershell"],
+      "prompt_context": "exact-validated-stage-input-matrix-only",
+      "stdout_shape": "one-compact-terminal-route-summary",
+      "artifacts": "controller-owned-structured-envelopes-manifest-and-stage-artifacts-jsonl",
+      "failure_exit": "nonzero-per-exit-code-map",
+      "max_recovery_cycles": 1
+    }
+  },
+  "orchestrated": {
+    "happy_path": {
+      "stages": [
+        "initial_plan",
+        "research",
+        "implementation_plan",
+        "worker_attempt_1",
+        "reviewer_attempt_1",
+        "final_report"
+      ]
+    },
+    "recovery_path": {
+      "trigger": "reviewer_attempt_1.verdict=changes_required",
+      "stages": [
+        "initial_plan",
+        "research",
+        "implementation_plan",
+        "worker_attempt_1",
+        "reviewer_attempt_1",
+        "worker_attempt_2",
+        "reviewer_attempt_2",
+        "final_report"
+      ],
+      "terminal_on_second_rejection": true
+    }
+  },
+  "stage_input_matrix": {
+    "initial_plan": ["original_task", "research_scope"],
+    "research": ["initial_plan.runner_brief"],
+    "implementation_plan": ["initial_plan", "runner_research"],
+    "worker_attempt_1": ["implementation_plan.worker_brief"],
+    "reviewer_attempt_1": ["implementation_plan.review_brief", "worker_attempt_1"],
+    "worker_attempt_2": [
+      "implementation_plan.worker_brief",
+      "reviewer_attempt_1.required_fixes"
+    ],
+    "reviewer_attempt_2": ["implementation_plan.review_brief", "worker_attempt_2"],
+    "final_report": ["implementation_plan", "latest_worker", "latest_reviewer"]
+  },
+  "exit_codes": {
+    "success": 0,
+    "usage_or_config": 2,
+    "child_or_session_evidence_failure": 10,
+    "payload_schema_or_provenance_failure": 11,
+    "path_or_safety_violation": 12,
+    "recovery_exhausted_or_final_blocked": 13,
+    "internal_controller_failure": 70,
+    "user_cancellation": 130
+  },
+  "policies": {
+    "config_precedence": {
+      "python-legacy": [
+        "packaged_defaults",
+        "explicit_--role-config_or_workspace_.codex-orchestration.toml"
+      ],
+      "powershell-legacy": ["workspace_.codex/agents_snapshots"],
+      "orchestrated-v1": [
+        "packaged_defaults",
+        "workspace_.codex-orchestration.toml",
+        "explicit_--role-config"
+      ]
+    },
+    "evidence": {
+      "owner": "controller",
+      "location": "outside_target_workspace",
+      "destination": "new_empty_exclusively_created_run_directory",
+      "handoffs": "validated-and-kept-in-controller-memory",
+      "freshness": "current-dispatch-session-and-rollout-required",
+      "trust_rule": "model-prose-and-worker-artifacts-never-prove-success",
+      "content_warning": "may-contain-sensitive-task-and-model-content",
+      "overwrite_or_cleanup": "forbidden"
+    },
+    "deferred": {
+      "allowed_files": "soft_scope_only",
+      "native_child_spawning": "not_used",
+      "parallel_workers": "not_used",
+      "additional_recovery_cycles": "not_used",
+      "network_isolation": "research_scope_is_prompt_and_audit_policy_only",
+      "automatic_redaction": "not_provided",
+      "retention_management": "not_provided",
+      "evaluator_mode_orchestrated": "unchanged_evaluation_term_not_public_route"
+    }
+  }
+}

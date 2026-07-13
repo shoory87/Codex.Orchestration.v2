@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "stage": "implementation_plan",
+  "status": "completed",
+  "accepted_facts": [{"claim": "The design is repository-local", "evidence_refs": ["research:fact:0"]}],
+  "uncertainties": [],
+  "risks": ["Schema drift"],
+  "worker_brief": {
+    "objective": "Implement strict contracts",
+    "steps": [{"id": "step-1", "description": "Add schemas", "paths": ["plugins/codex-orchestration"]}],
+    "scope_paths": ["plugins/codex-orchestration", "tests"],
+    "validation_commands": ["python -m unittest tests.test_orchestrated_contracts -v"],
+    "stop_conditions": ["A contract is ambiguous"]
+  },
+  "review_brief": {
+    "success_criteria": ["All canonical payloads validate"],
+    "risk_focus": ["Path traversal"],
+    "required_validation": ["Run the focused suite"]
+  }
+}

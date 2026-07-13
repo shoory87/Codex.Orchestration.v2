@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codex-orchestration:worker_result:v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "stage", "status", "summary", "changed_files", "command_results", "remaining_risks"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "stage": {"const": "worker_result"},
+    "status": {"enum": ["completed", "blocked", "failed"]},
+    "summary": {"type": "string", "minLength": 1},
+    "changed_files": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "command_results": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["command", "exit_code", "summary"],
+        "properties": {
+          "command": {"type": "string", "minLength": 1},
+          "exit_code": {"type": "integer"},
+          "summary": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "remaining_risks": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}
