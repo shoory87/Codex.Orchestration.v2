@@ -1,24 +1,62 @@
-name: test
-
-on:
-  pull_request:
-  push:
-    branches: [main]
-
-jobs:
-  deterministic:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: python -m unittest tests.test_plugin_package -v
-      - if: matrix.os == 'windows-latest'
-        run: python -m unittest discover -s tests -v
-      - if: matrix.os == 'windows-latest'
-        run: python scripts/validate_orchestration.py --scope all
+{
+  "name": "test",
+  "on": {
+    "pull_request": {},
+    "push": {"branches": ["main"]},
+    "workflow_dispatch": {
+      "inputs": {
+        "run_live_codex": {
+          "description": "Run the credentialed, non-required live Codex smoke",
+          "required": true,
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "jobs": {
+    "portable": {
+      "name": "portable-${{ matrix.os }}",
+      "runs-on": "${{ matrix.os }}",
+      "timeout-minutes": 10,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {"os": ["windows-latest", "macos-latest", "ubuntu-latest"]}
+      },
+      "steps": [
+        {"uses": "actions/checkout@v4"},
+        {"uses": "actions/setup-python@v5", "with": {"python-version": "3.11"}},
+        {"run": "python -m unittest tests.test_plugin_package tests.test_plugin_role_config tests.test_orchestrated_contracts tests.test_orchestrated_state_machine tests.test_plugin_role_session tests.test_plugin_runtime_cli -v"}
+      ]
+    },
+    "windows-repository": {
+      "name": "windows-repository",
+      "runs-on": "windows-latest",
+      "timeout-minutes": 30,
+      "steps": [
+        {"uses": "actions/checkout@v4"},
+        {"uses": "actions/setup-python@v5", "with": {"python-version": "3.11"}},
+        {"run": "python -m unittest discover -s tests -v"},
+        {"run": "python scripts/validate_orchestration.py --scope all"}
+      ]
+    },
+    "live-codex": {
+      "name": "live-codex-opt-in",
+      "if": "${{ github.event_name == 'workflow_dispatch' && inputs.run_live_codex == true }}",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "env": {
+        "CODEX_LIVE_ACCEPTANCE": "true",
+        "OPENAI_API_KEY": "${{ secrets.OPENAI_API_KEY }}"
+      },
+      "steps": [
+        {"uses": "actions/checkout@v4"},
+        {"uses": "actions/setup-python@v5", "with": {"python-version": "3.11"}},
+        {"uses": "actions/setup-node@v4", "with": {"node-version": "22"}},
+        {"name": "Require explicit credentials", "shell": "bash", "run": "test \"$CODEX_LIVE_ACCEPTANCE\" = true && test -n \"$OPENAI_API_KEY\""},
+        {"name": "Install Codex", "run": "npm install --global @openai/codex"},
+        {"name": "Read-only live smoke", "run": "python plugins/codex-orchestration/skills/codex-orchestrator/scripts/run_orchestration.py --workspace . --route runner --task \"Inspect the plugin manifest and report its name only.\" --output-directory \"${{ runner.temp }}/codex-live-smoke\""}
+      ]
+    }
+  }
+}

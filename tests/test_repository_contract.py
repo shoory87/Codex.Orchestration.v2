@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tomllib
 import unittest
 from pathlib import Path
@@ -12,6 +13,43 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositoryContractTests(unittest.TestCase):
+    def test_ci_workflow_has_portable_windows_and_opt_in_live_boundaries(self) -> None:
+        # Given: a workflow encoded as JSON-compatible YAML for stdlib parsing.
+        try:
+            workflow = json.loads(
+                ROOT.joinpath(".github", "workflows", "test.yml").read_text(encoding="utf-8")
+            )
+        except json.JSONDecodeError as exc:
+            self.fail(f"workflow must be JSON-compatible YAML: {exc}")
+
+        # When: job contracts are inspected as structured data.
+        jobs = workflow["jobs"]
+        portable = jobs["portable"]
+        windows = jobs["windows-repository"]
+        live = jobs["live-codex"]
+
+        # Then: portable coverage is a three-OS exact module command, while platform/live work is isolated.
+        self.assertEqual(
+            portable["strategy"]["matrix"]["os"],
+            ["windows-latest", "macos-latest", "ubuntu-latest"],
+        )
+        portable_command = portable["steps"][-1]["run"]
+        for module in (
+            "tests.test_plugin_package",
+            "tests.test_plugin_role_config",
+            "tests.test_orchestrated_contracts",
+            "tests.test_orchestrated_state_machine",
+            "tests.test_plugin_role_session",
+            "tests.test_plugin_runtime_cli",
+        ):
+            self.assertIn(module, portable_command)
+        windows_commands = "\n".join(step.get("run", "") for step in windows["steps"])
+        self.assertIn("unittest discover", windows_commands)
+        self.assertIn("validate_orchestration.py --scope all", windows_commands)
+        self.assertIn("workflow_dispatch", live["if"])
+        self.assertIn("run_live_codex", live["if"])
+        self.assertNotIn("pull_request", live["if"])
+        self.assertEqual(live["env"]["CODEX_LIVE_ACCEPTANCE"], "true")
     def test_agent_contract(self) -> None:
         self.assertEqual(validate_agents(ROOT), [])
 

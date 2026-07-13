@@ -6,6 +6,11 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from scripts.orchestration_package_validation import validate_package
+else:
+    from orchestration_package_validation import validate_package
+
 
 PROJECT_EXPECTED: dict[tuple[str, ...], Any] = {
     ("model",): "gpt-5.6-sol",
@@ -120,13 +125,15 @@ def validate(root: Path, scope: str) -> list[str]:
         errors.extend(validate_agents(root))
     if scope in {"skill", "all"}:
         errors.extend(validate_skill(root))
+    if scope in {"package", "all"}:
+        errors.extend(validate_package(root))
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate the Codex orchestration pilot contract.")
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--scope", choices=("agents", "skill", "all"), default="all")
+    parser.add_argument("--scope", choices=("agents", "skill", "package", "all"), default="all")
     args = parser.parse_args()
     errors = validate(args.root.resolve(), args.scope)
     if errors:
