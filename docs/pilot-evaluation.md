@@ -7,7 +7,13 @@ Each requested case runs twice in a fresh local clone:
 1. `baseline`: Sol `high`, `workspace-write`, with an explicit instruction not to use subagents.
 2. `orchestrated`: the deterministic route with exact role tuples.
 
-The fixed orchestrated tuples are `deep-reasoner = Sol/xhigh/read-only`, `worker = Terra/medium/workspace-write`, `runner = Luna/low/read-only`, and `reviewer = Terra/high/read-only`. A reviewer may request one worker/reviewer correction. A second request fails the row.
+The fixed `default` orchestrated tuples are `deep-reasoner = Sol/xhigh/read-only`, `worker = Terra/medium/workspace-write`, `runner = Luna/low/read-only`, and `reviewer = Terra/high/read-only`. A reviewer may request one worker/reviewer correction. A second request fails the row.
+
+## Pilot performance profiles are not public plugin settings
+
+Pilot performance profiles are pilot-only, contributor-only, named, source-controlled measurement inputs. They are not files or raw model settings supplied by a caller. The experimental `p2-worker-luna-reviewer-medium` profile keeps `deep-reasoner = Sol/xhigh`, uses `worker = Luna/medium`, `runner = Luna/medium`, and `reviewer = Terra/medium`; the controller-owned sandbox policy and routes do not change.
+
+P2 is experimental. It does not change the public plugin defaults, does not change a normal user's installed package, and has not passed the speed gate. A public package `.codex-orchestration.toml` or its `--role-config` option is not an acceptance-evaluation profile and cannot be used as one. It remains the separate, documented way for a project user to choose only known-role `model` and `reasoning_effort` values while the package preserves its fixed sandbox policy.
 
 ## Where evidence is written
 
@@ -41,7 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluati
   -SmokeAcceptancePath work\pilot-results\smoke-20260713\acceptance.json
 ```
 
-`-Gate none` is only for focused deterministic tests. Do not use it to claim a public-beta live smoke or full result.
+`-Gate none` is only for focused deterministic tests or an experimental performance screen. It is not a release result and is not acceptance evidence. Do not use it to claim a public-beta live smoke or full result.
 
 ## What `acceptance.json` proves
 

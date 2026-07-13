@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 
 from scripts.validate_orchestration import validate_agents, validate_skill
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class OrchestrationValidatorTests(unittest.TestCase):
@@ -75,6 +79,46 @@ class OrchestrationValidatorTests(unittest.TestCase):
         skill.write_text(skill.read_text(encoding="utf-8").replace("reviewer", "auditor"), encoding="utf-8")
         errors = validate_skill(self.root)
         self.assertIn("skill must mention reviewer", errors)
+
+    def test_cli_accepts_only_a_canonical_named_pilot_profile(self) -> None:
+        passing = subprocess.run(
+            (
+                "python",
+                "scripts/validate_orchestration.py",
+                "--root",
+                ".",
+                "--scope",
+                "all",
+                "--role-profile",
+                "p2-worker-luna-reviewer-medium",
+            ),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=PROJECT_ROOT,
+        )
+        rejected = subprocess.run(
+            (
+                "python",
+                "scripts/validate_orchestration.py",
+                "--root",
+                ".",
+                "--scope",
+                "all",
+                "--role-profile",
+                "../injected-profile",
+            ),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=PROJECT_ROOT,
+        )
+
+        self.assertEqual(passing.returncode, 0, passing.stdout + passing.stderr)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("profile", rejected.stdout.lower())
 
 if __name__ == "__main__":
     unittest.main()

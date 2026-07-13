@@ -1,0 +1,31 @@
+[profile.default.deep-reasoner]
+model = "gpt-5.6-sol"
+reasoning_effort = "xhigh"
+
+[profile.default.worker]
+model = "gpt-5.6-terra"
+reasoning_effort = "medium"
+
+[profile.default.runner]
+model = "gpt-5.6-luna"
+reasoning_effort = "low"
+
+[profile.default.reviewer]
+model = "gpt-5.6-terra"
+reasoning_effort = "high"
+
+[profile.p2-worker-luna-reviewer-medium.deep-reasoner]
+model = "gpt-5.6-sol"
+reasoning_effort = "xhigh"
+
+[profile.p2-worker-luna-reviewer-medium.worker]
+model = "gpt-5.6-luna"
+reasoning_effort = "medium"
+
+[profile.p2-worker-luna-reviewer-medium.runner]
+model = "gpt-5.6-luna"
+reasoning_effort = "medium"
+
+[profile.p2-worker-luna-reviewer-medium.reviewer]
+model = "gpt-5.6-terra"
+reasoning_effort = "medium"

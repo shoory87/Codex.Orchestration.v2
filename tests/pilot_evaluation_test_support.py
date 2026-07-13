@@ -32,6 +32,10 @@ RUNNER_HELPERS = (
     ROOT / "scripts" / "pilot_static_transfer_case.py",
     ROOT / "scripts" / "pilot_static_validation.py",
 )
+PROFILE_SOURCES = (
+    ROOT / "scripts" / "PilotEvaluation.Profiles.ps1",
+    ROOT / "references" / "pilot-role-profiles.toml",
+)
 WRAPPER_FILES = (
     ROOT / "scripts" / "CodexOrchestration.Common.ps1",
     ROOT / "scripts" / "CodexOrchestration.Session.ps1",
@@ -76,6 +80,11 @@ class PilotEvaluationTestCase(unittest.TestCase):
         shutil.copy2(RUNNER, self.root / "scripts" / RUNNER.name)
         for runner_helper in RUNNER_HELPERS:
             shutil.copy2(runner_helper, self.root / "scripts" / runner_helper.name)
+        for profile_source in PROFILE_SOURCES:
+            if profile_source.is_file():
+                destination = self.root / profile_source.relative_to(ROOT)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(profile_source, destination)
         for wrapper_file in WRAPPER_FILES:
             shutil.copy2(wrapper_file, self.root / "scripts" / wrapper_file.name)
         (self.root / "schemas").mkdir()
@@ -172,6 +181,7 @@ class PilotEvaluationTestCase(unittest.TestCase):
             "    [Parameter(Mandatory = $true)][string]$Workspace,\n"
             "    [Parameter(Mandatory = $true)][string]$Route,\n"
             "    [Parameter(Mandatory = $true)][string]$TaskPrompt,\n"
+            "    [AllowNull()][object]$ResolvedPilotRoleProfile = $null,\n"
             "    [Parameter(Mandatory = $true)][string]$OutputDirectory\n"
             ")\n"
             "$ErrorActionPreference = 'Stop'\n"

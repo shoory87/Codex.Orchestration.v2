@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -48,6 +52,10 @@ SKILL_MARKERS = (
     "status, files, validation, risks, and next action",
 )
 
+PROFILE_ROLE_NAMES = ("deep-reasoner", "worker", "runner", "reviewer")
+PROFILE_TUPLE_FIELDS = ("role", "model", "reasoning_effort")
+PROFILE_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
 
 def _load_toml(path: Path) -> tuple[dict[str, Any], list[str]]:
     if not path.is_file():
@@ -68,7 +76,73 @@ def _read_nested(data: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return current
 
 
-def validate_agents(root: Path) -> list[str]:
+def _resolve_pilot_role_profile(root: Path, profile_name: str) -> tuple[dict[str, Any] | None, list[str]]:
+    """Resolve only an allowlisted profile through the canonical PowerShell resolver."""
+    environment = os.environ.copy()
+    environment["PILOT_STATIC_PROFILE_ROOT"] = str(root)
+    environment["PILOT_STATIC_PROFILE_NAME"] = profile_name
+    script = (
+        "$ErrorActionPreference = 'Stop'; "
+        ". (Join-Path $env:PILOT_STATIC_PROFILE_ROOT 'scripts\\PilotEvaluation.SafeIO.ps1'); "
+        ". (Join-Path $env:PILOT_STATIC_PROFILE_ROOT 'scripts\\PilotEvaluation.Profiles.ps1'); "
+        "Resolve-PilotRoleProfile -Root $env:PILOT_STATIC_PROFILE_ROOT "
+        "-RoleProfile $env:PILOT_STATIC_PROFILE_NAME | ConvertTo-Json -Depth 5 -Compress"
+    )
+    try:
+        result = subprocess.run(
+            ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ["pilot role profile could not be resolved by the canonical resolver"]
+    if result.returncode != 0:
+        return None, ["pilot role profile is not an allowlisted canonical profile"]
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, ["canonical pilot role profile resolver returned invalid JSON"]
+    if not isinstance(payload, dict):
+        return None, ["canonical pilot role profile resolver returned a non-object"]
+    return payload, []
+
+
+def validate_role_profile(root: Path, profile_name: str) -> list[str]:
+    """Check the selected named profile and its complete resolved tuple map."""
+    profile, errors = _resolve_pilot_role_profile(root, profile_name)
+    if profile is None:
+        return errors
+    if set(profile) != {"name", "sha256", "tuples"}:
+        return [*errors, "canonical pilot role profile fields are invalid"]
+    if profile["name"] != profile_name or not isinstance(profile["name"], str):
+        errors.append("canonical pilot role profile name is invalid")
+    if not isinstance(profile["sha256"], str) or PROFILE_SHA256_RE.fullmatch(profile["sha256"]) is None:
+        errors.append("canonical pilot role profile hash is invalid")
+    tuples = profile["tuples"]
+    if not isinstance(tuples, list) or len(tuples) != len(PROFILE_ROLE_NAMES):
+        return [*errors, "canonical pilot role profile tuples are incomplete"]
+    observed_roles: list[str] = []
+    for tuple_value in tuples:
+        if not isinstance(tuple_value, dict) or set(tuple_value) != set(PROFILE_TUPLE_FIELDS):
+            errors.append("canonical pilot role profile tuple fields are invalid")
+            continue
+        role = tuple_value["role"]
+        model = tuple_value["model"]
+        reasoning_effort = tuple_value["reasoning_effort"]
+        if not all(isinstance(value, str) and value.strip() for value in (role, model, reasoning_effort)):
+            errors.append("canonical pilot role profile tuple values are invalid")
+            continue
+        observed_roles.append(role)
+    if tuple(observed_roles) != PROFILE_ROLE_NAMES:
+        errors.append("canonical pilot role profile tuple roles are invalid")
+    return errors
+
+
+def validate_agents(root: Path, role_profile: str | None = None) -> list[str]:
     errors: list[str] = []
     config, config_errors = _load_toml(root / ".codex" / "config.toml")
     errors.extend(config_errors)
@@ -98,6 +172,8 @@ def validate_agents(root: Path) -> list[str]:
         errors.append(".codex/hooks.json is excluded from the first pilot")
     if (root / "AGENTS.md").exists() or (root / "AGENTS.override.md").exists():
         errors.append("AGENTS.md files are excluded from the first pilot")
+    if role_profile is not None:
+        errors.extend(validate_role_profile(root, role_profile))
     return errors
 
 
@@ -114,10 +190,10 @@ def validate_skill(root: Path) -> list[str]:
     return errors
 
 
-def validate(root: Path, scope: str) -> list[str]:
+def validate(root: Path, scope: str, role_profile: str | None = None) -> list[str]:
     errors: list[str] = []
     if scope in {"agents", "all"}:
-        errors.extend(validate_agents(root))
+        errors.extend(validate_agents(root, role_profile))
     if scope in {"skill", "all"}:
         errors.extend(validate_skill(root))
     return errors
@@ -127,8 +203,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate the Codex orchestration pilot contract.")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--scope", choices=("agents", "skill", "all"), default="all")
+    parser.add_argument("--role-profile", default="default")
     args = parser.parse_args()
-    errors = validate(args.root.resolve(), args.scope)
+    errors = validate(args.root.resolve(), args.scope, args.role_profile)
     if errors:
         for error in errors:
             print(f"ERROR: {error}")

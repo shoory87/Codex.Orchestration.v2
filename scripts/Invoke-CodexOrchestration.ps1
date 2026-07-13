@@ -3,12 +3,65 @@ param(
     [Parameter(Mandatory = $true)][string]$Workspace,
     [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Route,
     [Parameter(Mandatory = $true)][string]$TaskPrompt,
+    [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
     [Parameter(Mandatory = $true)][string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CodexOrchestration.Session.ps1')
 . (Join-Path $PSScriptRoot 'CodexOrchestration.Route.ps1')
+
+function Get-CodexResolvedPilotProfileTuples {
+    param([Parameter(Mandatory = $true)][object]$ResolvedProfile)
+
+    . (Join-Path $PSScriptRoot 'PilotEvaluation.Profiles.ps1')
+    $ProfileType = 'PilotResolvedRoleProfile' -as [type]
+    if ($null -eq $ProfileType -or $ResolvedProfile.GetType() -ne $ProfileType) {
+        throw 'Resolved pilot profile must be the immutable object returned by the pilot resolver.'
+    }
+    $ProfileName = [string]$ResolvedProfile.name
+    if ($ProfileName -cnotin $script:PilotProfileNames) {
+        throw "Resolved pilot profile name '$ProfileName' is not allowlisted."
+    }
+    $ExpectedProfile = $script:PilotProfileExpectedTuples[$ProfileName]
+    $HashProfile = @{}
+    foreach ($ExpectedRole in $script:PilotProfileRoles) {
+        $ExpectedTuple = $ExpectedProfile[$ExpectedRole]
+        $HashProfile[$ExpectedRole] = @{
+            model = [string]$ExpectedTuple[0]
+            reasoning_effort = [string]$ExpectedTuple[1]
+        }
+    }
+    $ExpectedHash = Get-PilotRoleProfileHash -Name $ProfileName -Profile $HashProfile
+    if ([string]$ResolvedProfile.sha256 -cne $ExpectedHash) {
+        throw 'Resolved pilot profile hash does not match the source-controlled contract.'
+    }
+    $Tuples = @($ResolvedProfile.tuples)
+    if ($Tuples.Count -ne $script:PilotProfileRoles.Count) {
+        throw 'Resolved pilot profile must contain exactly one tuple for every known role.'
+    }
+    $Result = @{}
+    for ($Index = 0; $Index -lt $script:PilotProfileRoles.Count; $Index++) {
+        $Role = [string]$script:PilotProfileRoles[$Index]
+        $Tuple = $Tuples[$Index]
+        $TupleType = 'PilotResolvedRoleTuple' -as [type]
+        if ($null -eq $TupleType -or $Tuple.GetType() -ne $TupleType -or [string]$Tuple.role -cne $Role) {
+            throw "Resolved pilot profile tuple $Index is invalid."
+        }
+        $ExpectedTuple = $ExpectedProfile[$Role]
+        if (
+            [string]$Tuple.model -cne [string]$ExpectedTuple[0] -or
+            [string]$Tuple.reasoning_effort -cne [string]$ExpectedTuple[1]
+        ) {
+            throw "Resolved pilot profile tuple for '$Role' does not match the source-controlled contract."
+        }
+        $Result[$Role] = [pscustomobject]@{
+            model = [string]$Tuple.model
+            reasoning_effort = [string]$Tuple.reasoning_effort
+        }
+    }
+    return $Result
+}
 
 $BaseRoute = @(Get-CodexBaseRoute -Route $Route)
 if (Test-CodexPathTraversal -Path $OutputDirectory) {
@@ -27,6 +80,20 @@ $SchemaPath = Get-CodexContainedPath `
     -Label 'Reviewer schema'
 if (-not (Test-CodexPathEntryExists -Path $SchemaPath)) {
     throw "Reviewer output schema is missing: $SchemaPath"
+}
+if ($null -ne $ResolvedPilotRoleProfile) {
+    $PilotTuples = Get-CodexResolvedPilotProfileTuples -ResolvedProfile $ResolvedPilotRoleProfile
+    foreach ($Role in $BaseRoute) {
+        $Existing = Resolve-CodexRoleContract -Workspace $WorkspacePath -Role $Role -Snapshot $ContractSnapshots[$Role]
+        $Override = $PilotTuples[$Role]
+        $ContractSnapshots[$Role] = [pscustomobject]@{
+            role = [string]$Existing.role
+            model = [string]$Override.model
+            reasoning_effort = [string]$Override.reasoning_effort
+            sandbox = [string]$Existing.sandbox
+            developer_instructions = [string]$Existing.developer_instructions
+        }
+    }
 }
 $SchemaPath = Assert-CodexSafeRegularFile -Path $SchemaPath -Label 'Reviewer schema'
 

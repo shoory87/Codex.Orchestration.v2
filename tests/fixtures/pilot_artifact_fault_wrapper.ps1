@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Workspace,
     [Parameter(Mandatory = $true)][string]$Route,
     [Parameter(Mandatory = $true)][string]$TaskPrompt,
+    [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
     [Parameter(Mandatory = $true)][string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'

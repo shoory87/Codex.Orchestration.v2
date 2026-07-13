@@ -1,11 +1,21 @@
 # Deterministically calculate the pilot release acceptance gate from summary rows.
-$script:PilotAcceptanceSchemaVersion = 1
+$script:PilotAcceptanceSchemaVersion = 2
 $script:PilotAcceptanceSmokeCases = @(1, 3, 7)
 $script:PilotAcceptanceFullCases = @(1..8)
+$script:PilotAcceptanceProfileRoles = @('deep-reasoner', 'worker', 'runner', 'reviewer')
+$script:PilotAcceptanceBaselineTuple = [pscustomobject]@{
+    model = 'gpt-5.6-sol'
+    reasoning_effort = 'high'
+    sandbox = 'workspace-write'
+    profile_override = $false
+}
 $script:PilotAcceptanceRequiredFields = @(
     'mode', 'case', 'exit_code', 'elapsed_seconds', 'event_validation_ok',
     'final_validation_ok', 'telemetry_validation_ok', 'case_validation_ok',
-    'recovery_count', 'telemetry'
+    'recovery_count', 'telemetry', 'orchestrated_profile_name',
+    'orchestrated_profile_sha256', 'orchestrated_profile_tuples',
+    'baseline_model', 'baseline_reasoning_effort', 'baseline_sandbox',
+    'baseline_profile_override'
 )
 
 function Get-PilotAcceptanceProperty {
@@ -145,6 +155,161 @@ function Test-PilotAcceptancePropertySet {
     return $Names.Count -eq $Expected.Count -and @($Names | Sort-Object) -join ',' -ceq @($Expected | Sort-Object) -join ','
 }
 
+function Get-PilotAcceptanceRoleProfileEvidence {
+    param([AllowNull()][object]$ResolvedPilotRoleProfile)
+
+    $ProfileType = 'PilotResolvedRoleProfile' -as [type]
+    if ($null -eq $ProfileType -or $null -eq $ResolvedPilotRoleProfile -or $ResolvedPilotRoleProfile.GetType() -ne $ProfileType) {
+        return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
+    }
+    if (
+        $ResolvedPilotRoleProfile.name -isnot [string] -or
+        [string]::IsNullOrWhiteSpace([string]$ResolvedPilotRoleProfile.name) -or
+        -not (Test-PilotAcceptanceSha256 -Value $ResolvedPilotRoleProfile.sha256)
+    ) {
+        return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
+    }
+    $Tuples = [System.Collections.Generic.List[object]]::new()
+    $Roles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($Tuple in @($ResolvedPilotRoleProfile.tuples)) {
+        if (
+            $Tuple.role -isnot [string] -or
+            $Tuple.model -isnot [string] -or
+            $Tuple.reasoning_effort -isnot [string] -or
+            [string]::IsNullOrWhiteSpace([string]$Tuple.role) -or
+            [string]::IsNullOrWhiteSpace([string]$Tuple.model) -or
+            [string]::IsNullOrWhiteSpace([string]$Tuple.reasoning_effort) -or
+            $Tuple.role -cnotin $script:PilotAcceptanceProfileRoles -or
+            -not $Roles.Add([string]$Tuple.role)
+        ) {
+            return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
+        }
+        $Tuples.Add([pscustomobject]@{
+            role = [string]$Tuple.role
+            model = [string]$Tuple.model
+            reasoning_effort = [string]$Tuple.reasoning_effort
+        })
+    }
+    if ($Tuples.Count -ne $script:PilotAcceptanceProfileRoles.Count) {
+        return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
+    }
+    for ($Index = 0; $Index -lt $script:PilotAcceptanceProfileRoles.Count; $Index++) {
+        if ($Tuples[$Index].role -cne $script:PilotAcceptanceProfileRoles[$Index]) {
+            return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
+        }
+    }
+    return [pscustomobject]@{
+        valid = $true
+        name = [string]$ResolvedPilotRoleProfile.name
+        sha256 = [string]$ResolvedPilotRoleProfile.sha256
+        tuples = @($Tuples)
+    }
+}
+
+function Get-PilotAcceptanceProfileTupleJson {
+    param([Parameter(Mandatory = $true)][pscustomobject]$ProfileEvidence)
+
+    if (-not $ProfileEvidence.valid) {
+        return ''
+    }
+    return (@($ProfileEvidence.tuples) | ConvertTo-Json -Depth 4 -Compress)
+}
+
+function Test-PilotAcceptanceProfileTupleSet {
+    param(
+        [AllowNull()]$Actual,
+        [Parameter(Mandatory = $true)][pscustomobject]$Expected
+    )
+
+    if ($Actual -isnot [System.Array] -or $Actual.Count -ne $Expected.tuples.Count) {
+        return $false
+    }
+    for ($Index = 0; $Index -lt $Expected.tuples.Count; $Index++) {
+        $ActualTuple = $Actual[$Index]
+        $ExpectedTuple = $Expected.tuples[$Index]
+        if (
+            -not (Test-PilotAcceptancePropertySet -Value $ActualTuple -Expected @('role', 'model', 'reasoning_effort')) -or
+            $ActualTuple.role -cne $ExpectedTuple.role -or
+            $ActualTuple.model -cne $ExpectedTuple.model -or
+            $ActualTuple.reasoning_effort -cne $ExpectedTuple.reasoning_effort
+        ) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Test-PilotAcceptanceProfileRowEvidence {
+    param(
+        [Parameter(Mandatory = $true)][object]$Row,
+        [Parameter(Mandatory = $true)][string]$Mode,
+        [Parameter(Mandatory = $true)][pscustomobject]$ProfileEvidence
+    )
+
+    $Name = Get-PilotAcceptanceProperty -Value $Row -Name 'orchestrated_profile_name'
+    $Hash = Get-PilotAcceptanceProperty -Value $Row -Name 'orchestrated_profile_sha256'
+    $TuplesText = Get-PilotAcceptanceProperty -Value $Row -Name 'orchestrated_profile_tuples'
+    $BaselineModel = Get-PilotAcceptanceProperty -Value $Row -Name 'baseline_model'
+    $BaselineEffort = Get-PilotAcceptanceProperty -Value $Row -Name 'baseline_reasoning_effort'
+    $BaselineSandbox = Get-PilotAcceptanceProperty -Value $Row -Name 'baseline_sandbox'
+    $BaselineOverride = ConvertTo-PilotAcceptanceBoolean -Value (Get-PilotAcceptanceProperty -Value $Row -Name 'baseline_profile_override')
+    if ($Mode -ceq 'baseline') {
+        return $Name -ceq '' -and $Hash -ceq '' -and $TuplesText -ceq '' -and
+            $BaselineModel -ceq $script:PilotAcceptanceBaselineTuple.model -and
+            $BaselineEffort -ceq $script:PilotAcceptanceBaselineTuple.reasoning_effort -and
+            $BaselineSandbox -ceq $script:PilotAcceptanceBaselineTuple.sandbox -and
+            $BaselineOverride -eq $false
+    }
+    if (
+        $Name -cne $ProfileEvidence.name -or
+        $Hash -cne $ProfileEvidence.sha256 -or
+        $BaselineModel -cne '' -or $BaselineEffort -cne '' -or
+        $BaselineSandbox -cne '' -or $null -ne $BaselineOverride
+    ) {
+        return $false
+    }
+    try {
+        $Tuples = $TuplesText | ConvertFrom-Json -ErrorAction Stop
+        return Test-PilotAcceptanceProfileTupleSet -Actual @($Tuples) -Expected $ProfileEvidence
+    }
+    catch {
+        return $false
+    }
+}
+
+function Test-PilotAcceptanceRoleProfilesArtifact {
+    param(
+        [AllowNull()]$Value,
+        [Parameter(Mandatory = $true)][pscustomobject]$ProfileEvidence
+    )
+
+    if (
+        -not $ProfileEvidence.valid -or
+        -not (Test-PilotAcceptancePropertySet -Value $Value -Expected @('baseline', 'orchestrated'))
+    ) {
+        return $false
+    }
+    $Baseline = Get-PilotAcceptanceProperty -Value $Value -Name 'baseline'
+    $Orchestrated = Get-PilotAcceptanceProperty -Value $Value -Name 'orchestrated'
+    if (
+        -not (Test-PilotAcceptancePropertySet -Value $Baseline -Expected @('model', 'reasoning_effort', 'sandbox', 'profile_override')) -or
+        $Baseline.model -cne $script:PilotAcceptanceBaselineTuple.model -or
+        $Baseline.reasoning_effort -cne $script:PilotAcceptanceBaselineTuple.reasoning_effort -or
+        $Baseline.sandbox -cne $script:PilotAcceptanceBaselineTuple.sandbox -or
+        $Baseline.profile_override -isnot [bool] -or $Baseline.profile_override -ne $false
+    ) {
+        return $false
+    }
+    if (
+        -not (Test-PilotAcceptancePropertySet -Value $Orchestrated -Expected @('name', 'sha256', 'tuples')) -or
+        $Orchestrated.name -cne $ProfileEvidence.name -or
+        $Orchestrated.sha256 -cne $ProfileEvidence.sha256
+    ) {
+        return $false
+    }
+    return Test-PilotAcceptanceProfileTupleSet -Actual @($Orchestrated.tuples) -Expected $ProfileEvidence
+}
+
 function Get-PilotAcceptanceSummaryInput {
     param(
         [AllowEmptyCollection()][object[]]$Rows = @(),
@@ -279,6 +444,7 @@ function Test-PilotSmokeArtifact {
     param(
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Path,
         [Parameter(Mandatory = $true)][string]$CommitSha,
+        [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Errors
     )
     if (-not (Test-PilotAcceptanceSha -Value $CommitSha)) {
@@ -301,10 +467,15 @@ function Test-PilotSmokeArtifact {
         $Errors.Add('smoke acceptance artifact is not an object')
         return $false
     }
+    $ProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+    if (-not $ProfileEvidence.valid) {
+        $Errors.Add('smoke acceptance expected pilot role profile is invalid')
+        return $false
+    }
     $Valid = $true
     $RootFields = @(
         'schema_version', 'status', 'stage', 'gate', 'commit_sha', 'matrix', 'source_dirty',
-        'input_summary', 'smoke_prerequisite', 'metrics', 'errors'
+        'role_profiles', 'input_summary', 'smoke_prerequisite', 'metrics', 'errors'
     )
     if (-not (Test-PilotAcceptancePropertySet -Value $Artifact -Expected $RootFields)) {
         $Errors.Add('smoke acceptance artifact fields are invalid')
@@ -344,6 +515,12 @@ function Test-PilotSmokeArtifact {
         (Get-PilotAcceptanceProperty -Value $SourceDirty -Name 'before') -ne $false -or
         (Get-PilotAcceptanceProperty -Value $SourceDirty -Name 'after') -ne $false) {
         $Errors.Add('smoke acceptance source cleanliness is invalid')
+        $Valid = $false
+    }
+    if (-not (Test-PilotAcceptanceRoleProfilesArtifact `
+            -Value (Get-PilotAcceptanceProperty -Value $Artifact -Name 'role_profiles') `
+            -ProfileEvidence $ProfileEvidence)) {
+        $Errors.Add('smoke acceptance role profile evidence is invalid')
         $Valid = $false
     }
     $Input = Get-PilotAcceptanceProperty -Value $Artifact -Name 'input_summary'
@@ -393,7 +570,7 @@ function Test-PilotSmokeArtifact {
         $Valid = $false
     }
     $Metrics = Get-PilotAcceptanceProperty -Value $Artifact -Name 'metrics'
-    $MetricNames = @('matrix', 'row_completeness', 'success_parity', 'delegation', 'median_latency', 'recovery', 'source_cleanliness', 'clone_safety', 'manifest_safety', 'summary_input')
+    $MetricNames = @('matrix', 'row_completeness', 'success_parity', 'delegation', 'median_latency', 'recovery', 'source_cleanliness', 'clone_safety', 'manifest_safety', 'role_profiles', 'summary_input')
     $MetricFields = @{
         matrix = @('passed', 'numerator', 'denominator')
         row_completeness = @('passed', 'numerator', 'denominator')
@@ -404,6 +581,7 @@ function Test-PilotSmokeArtifact {
         source_cleanliness = @('passed', 'dirty_before', 'dirty_after')
         clone_safety = @('passed', 'observable_only')
         manifest_safety = @('passed', 'observable_only')
+        role_profiles = @('passed', 'observable_only')
         summary_input = @('passed', 'row_count', 'sha256')
     }
     if (-not (Test-PilotAcceptancePropertySet -Value $Metrics -Expected $MetricNames)) {
@@ -457,7 +635,7 @@ function Test-PilotSmokeArtifact {
             $Valid = $false
         }
     }
-    foreach ($Name in @('source_cleanliness', 'clone_safety', 'manifest_safety')) {
+    foreach ($Name in @('source_cleanliness', 'clone_safety', 'manifest_safety', 'role_profiles')) {
         $Metric = Get-PilotAcceptanceProperty -Value $Metrics -Name $Name
         $Fields = @($Metric.PSObject.Properties | Where-Object { $_.Name -ne 'passed' })
         if (@($Fields | Where-Object { $_.Value -isnot [bool] }).Count -ne 0) {
@@ -483,9 +661,13 @@ function Test-PilotSmokeArtifact {
             -SourceDirtyBefore $false `
             -SourceDirtyAfter $false `
             -CloneSafetyOk $true `
-            -ManifestSafetyOk $true
+            -ManifestSafetyOk $true `
+            -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
         if ($Recomputed.status -cne 'passed' -or
-            ($Recomputed.metrics | ConvertTo-Json -Depth 8 -Compress) -cne ($Metrics | ConvertTo-Json -Depth 8 -Compress)) {
+            ($Recomputed.metrics | ConvertTo-Json -Depth 8 -Compress) -cne ($Metrics | ConvertTo-Json -Depth 8 -Compress) -or
+            -not (Test-PilotAcceptanceRoleProfilesArtifact `
+                -Value $Recomputed.role_profiles `
+                -ProfileEvidence $ProfileEvidence)) {
             $Errors.Add('smoke acceptance metrics do not match the trusted summary input')
             $Valid = $false
         }
@@ -512,6 +694,7 @@ function Invoke-PilotAcceptance {
         [bool]$CloneSafetyOk = $false,
         [bool]$ManifestSafetyOk = $false,
         [string]$SmokeAcceptancePath = '',
+        [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
         [AllowEmptyCollection()][string[]]$AdditionalErrors = @()
     )
     $Errors = [System.Collections.Generic.List[string]]::new()
@@ -519,6 +702,10 @@ function Invoke-PilotAcceptance {
         if (-not [string]::IsNullOrWhiteSpace($AdditionalError)) {
             $Errors.Add($AdditionalError)
         }
+    }
+    $ProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+    if (-not $ProfileEvidence.valid) {
+        $Errors.Add('resolved pilot role profile evidence is missing or invalid')
     }
     $CanonicalRows = Get-PilotAcceptanceCanonicalRows -Rows $Rows
     $SummaryInput = Get-PilotAcceptanceSummaryInput `
@@ -590,6 +777,13 @@ function Invoke-PilotAcceptance {
             $Errors.Add("baseline summary row $Key has recovery")
             $RowValid = $false
         }
+        if (-not $ProfileEvidence.valid -or -not (Test-PilotAcceptanceProfileRowEvidence `
+                -Row $Row `
+                -Mode $ModeValue `
+                -ProfileEvidence $ProfileEvidence)) {
+            $Errors.Add("summary row $Key has invalid pilot role profile evidence")
+            $RowValid = $false
+        }
         $RowSuccess = $RowValid -and $ExitCode -eq 0 -and -not ($Checks -contains $false)
         $Records.Add([pscustomobject]@{
             raw = $Row; mode = $ModeValue; case = $CaseValue; key = $Key; valid = $RowValid
@@ -649,7 +843,11 @@ function Invoke-PilotAcceptance {
     }
     $SmokeErrors = [System.Collections.Generic.List[string]]::new()
     $SmokePassed = if ($Gate -eq 'full') {
-        Test-PilotSmokeArtifact -Path $SmokeAcceptancePath -CommitSha $CommitSha -Errors $SmokeErrors
+        Test-PilotSmokeArtifact `
+            -Path $SmokeAcceptancePath `
+            -CommitSha $CommitSha `
+            -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile `
+            -Errors $SmokeErrors
     }
     else {
         $true
@@ -659,7 +857,7 @@ function Invoke-PilotAcceptance {
     }
     $StatusPassed = $MatrixValid -and $RowsValid -and $SuccessParity -and $LatencyPassed -and $DelegationPassed -and
         $RecoveryPassed -and $SourcePassed -and $CloneSafetyOk -and $ManifestSafetyOk -and $SmokePassed -and
-        $StagePassed -and $CommitPassed -and $SummaryInput.valid -and $Errors.Count -eq 0
+        $StagePassed -and $CommitPassed -and $SummaryInput.valid -and $ProfileEvidence.valid -and $Errors.Count -eq 0
     return [pscustomobject]@{
         schema_version = $script:PilotAcceptanceSchemaVersion
         status = if ($StatusPassed) { 'passed' } else { 'failed' }
@@ -670,6 +868,14 @@ function Invoke-PilotAcceptance {
             mode = $Mode; cases = @($ExpectedCases); expected_rows = $ExpectedKeys.Count; actual_rows = $Rows.Count
         }
         source_dirty = [pscustomobject]@{ before = $SourceDirtyBefore; after = $SourceDirtyAfter }
+        role_profiles = [pscustomobject]@{
+            baseline = $script:PilotAcceptanceBaselineTuple
+            orchestrated = [pscustomobject]@{
+                name = $ProfileEvidence.name
+                sha256 = $ProfileEvidence.sha256
+                tuples = @($ProfileEvidence.tuples)
+            }
+        }
         input_summary = [pscustomobject]@{
             path = $SummaryInput.path
             sha256 = $SummaryInput.sha256
@@ -700,6 +906,7 @@ function Invoke-PilotAcceptance {
             source_cleanliness = [pscustomobject]@{ passed = $SourcePassed; dirty_before = $SourceDirtyBefore; dirty_after = $SourceDirtyAfter }
             clone_safety = [pscustomobject]@{ passed = $CloneSafetyOk; observable_only = $true }
             manifest_safety = [pscustomobject]@{ passed = $ManifestSafetyOk; observable_only = $true }
+            role_profiles = [pscustomobject]@{ passed = $ProfileEvidence.valid; observable_only = $true }
             summary_input = [pscustomobject]@{
                 passed = $SummaryInput.valid
                 row_count = $SummaryInput.row_count

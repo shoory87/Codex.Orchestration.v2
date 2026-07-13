@@ -24,6 +24,10 @@ reasoning_effort = "medium"
 
 Do not add a `sandbox` entry. Every sandbox override, unknown role, malformed configuration, link/reparse-point configuration path, or missing explicit `--role-config` is rejected. The plugin never changes global Codex configuration.
 
+### Contributor-only pilot profiles
+
+The named, source-controlled pilot performance profiles are for contributor measurement only. The experimental `p2-worker-luna-reviewer-medium` profile does not change the public package defaults, its fixed sandbox policy, or an installed user's configuration. A public `.codex-orchestration.toml` and `--role-config` remain supported for known-role model/effort choices, but they are not an acceptance-evaluation profile and cannot be used as release evidence. No speed pass has been claimed for P2.
+
 ## Output and scope limits
 
 The controller requires a fresh output directory outside the target workspace. It writes `events.jsonl`, `diagnostics.log`, `final.txt`, `dispatches.jsonl`, and `route-summary.json` there before dispatch. Existing output paths and paths containing a symlink, junction, or other reparse point are rejected.

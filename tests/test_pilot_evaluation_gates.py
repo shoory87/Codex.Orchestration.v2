@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import csv
+import hashlib
 import subprocess
 from pathlib import Path
 
@@ -19,7 +20,7 @@ class PilotEvaluationGateTests(PilotEvaluationTestCase):
         acceptance_path = self.preflight_acceptance_path(run_id)
         self.assertTrue(acceptance_path.is_file())
         acceptance = json.loads(acceptance_path.read_text(encoding="utf-8-sig"))
-        self.assertEqual(acceptance["schema_version"], 1)
+        self.assertEqual(acceptance["schema_version"], 2)
         self.assertEqual(acceptance["status"], "failed")
         self.assertEqual(acceptance["stage"], "pre-dispatch")
         self.assertIn(reason, "\n".join(acceptance["errors"]))
@@ -30,6 +31,23 @@ class PilotEvaluationGateTests(PilotEvaluationTestCase):
     def write_passing_smoke_artifact(self, commit_sha: str) -> Path:
         fixture_root = self.root / "smoke-prerequisite"
         fixture_root.mkdir()
+        profile_name = "default"
+        profile_tuples = [
+            {"role": "deep-reasoner", "model": "gpt-5.6-sol", "reasoning_effort": "xhigh"},
+            {"role": "worker", "model": "gpt-5.6-terra", "reasoning_effort": "medium"},
+            {"role": "runner", "model": "gpt-5.6-luna", "reasoning_effort": "low"},
+            {"role": "reviewer", "model": "gpt-5.6-terra", "reasoning_effort": "high"},
+        ]
+        profile_hash = hashlib.sha256(
+            "\n".join(
+                [f"name={profile_name}"]
+                + [
+                    f"role={entry['role']};model={entry['model']};reasoning_effort={entry['reasoning_effort']}"
+                    for entry in profile_tuples
+                ]
+            ).encode("utf-8")
+        ).hexdigest()
+        profile_tuples_json = json.dumps(profile_tuples, separators=(",", ":"))
         rows: list[dict[str, str]] = []
         for case, name in ((1, "01-query"), (3, "03-small-implementation"), (7, "07-root-cause")):
             baseline_telemetry = fixture_root / f"baseline-{case}.jsonl"
@@ -52,6 +70,13 @@ class PilotEvaluationGateTests(PilotEvaluationTestCase):
                         "case_validation_ok": "True",
                         "recovery_count": "0",
                         "telemetry": str(telemetry),
+                        "orchestrated_profile_name": profile_name if mode == "orchestrated" else "",
+                        "orchestrated_profile_sha256": profile_hash if mode == "orchestrated" else "",
+                        "orchestrated_profile_tuples": profile_tuples_json if mode == "orchestrated" else "",
+                        "baseline_model": "gpt-5.6-sol" if mode == "baseline" else "",
+                        "baseline_reasoning_effort": "high" if mode == "baseline" else "",
+                        "baseline_sandbox": "workspace-write" if mode == "baseline" else "",
+                        "baseline_profile_override": "False" if mode == "baseline" else "",
                     }
                 )
         summary = fixture_root / "summary.csv"
@@ -62,6 +87,8 @@ class PilotEvaluationGateTests(PilotEvaluationTestCase):
         acceptance = fixture_root / "acceptance.json"
         script = r"""
 $ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.SafeIO.ps1')
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.Profiles.ps1')
 . $env:PILOT_ACCEPTANCE_MODULE
 $Rows = @(Import-Csv -Encoding UTF8 -LiteralPath $env:PILOT_SMOKE_SUMMARY)
 $Result = Invoke-PilotAcceptance `
@@ -72,7 +99,8 @@ $Result = Invoke-PilotAcceptance `
     -CommitSha $env:PILOT_COMMIT_SHA `
     -SummaryPath $env:PILOT_SMOKE_SUMMARY `
     -CloneSafetyOk $true `
-    -ManifestSafetyOk $true
+    -ManifestSafetyOk $true `
+    -ResolvedPilotRoleProfile (Resolve-PilotRoleProfile -Root $env:PILOT_PROFILE_ROOT -RoleProfile 'default')
 if ($Result.status -cne 'passed') { throw ($Result.errors -join '; ') }
 Write-PilotAcceptanceArtifact -Result $Result -Path $env:PILOT_SMOKE_ACCEPTANCE
 """
@@ -83,6 +111,7 @@ Write-PilotAcceptanceArtifact -Result $Result -Path $env:PILOT_SMOKE_ACCEPTANCE
                 "PILOT_SMOKE_SUMMARY": str(summary),
                 "PILOT_SMOKE_ACCEPTANCE": str(acceptance),
                 "PILOT_COMMIT_SHA": commit_sha,
+                "PILOT_PROFILE_ROOT": str(self.root),
             }
         )
         result = subprocess.run(

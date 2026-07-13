@@ -32,6 +32,7 @@ function Assert-PilotPreDispatchGate {
         [Parameter(Mandatory = $true)][ValidateSet('baseline', 'orchestrated', 'all')][string]$Mode,
         [Parameter(Mandatory = $true)][int[]]$Cases,
         [Parameter(Mandatory = $true)][string]$CommitSha,
+        [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
         [string]$SmokeAcceptancePath = ''
     )
 
@@ -44,7 +45,11 @@ function Assert-PilotPreDispatchGate {
     }
     if ($Gate -eq 'full') {
         $Errors = [System.Collections.Generic.List[string]]::new()
-        if (-not (Test-PilotSmokeArtifact -Path $SmokeAcceptancePath -CommitSha $CommitSha -Errors $Errors)) {
+        if (-not (Test-PilotSmokeArtifact `
+                -Path $SmokeAcceptancePath `
+                -CommitSha $CommitSha `
+                -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile `
+                -Errors $Errors)) {
             throw ($Errors -join '; ')
         }
     }
@@ -94,6 +99,7 @@ function Write-PilotFailureAcceptanceArtifact {
         [AllowEmptyString()][string]$SummaryPath = '',
         [bool]$CloneSafetyOk = $false,
         [bool]$ManifestSafetyOk = $false,
+        [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
         [string]$SmokeAcceptancePath = ''
     )
 
@@ -112,6 +118,7 @@ function Write-PilotFailureAcceptanceArtifact {
         -SourceDirtyAfter $SourceDirtyAfter `
         -CloneSafetyOk $CloneSafetyOk `
         -ManifestSafetyOk $ManifestSafetyOk `
+        -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile `
         -SmokeAcceptancePath $SmokeAcceptancePath `
         -AdditionalErrors @($Reason)
     Write-PilotAcceptanceArtifact -Result $Result -Path $AcceptancePath

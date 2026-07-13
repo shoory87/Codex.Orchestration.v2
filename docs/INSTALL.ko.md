@@ -24,6 +24,10 @@ reasoning_effort = "medium"
 
 `sandbox` 항목을 추가하지 마세요. sandbox 변경, 알 수 없는 역할, 잘못된 설정, 링크·junction·reparse point 경로의 설정 파일, 존재하지 않는 명시적 `--role-config`는 모두 거부됩니다. 플러그인은 전역 Codex 설정을 바꾸지 않습니다.
 
+### 기여자 전용 파일럿 프로필
+
+저장소에 이름으로 고정된 파일럿 성능 프로필은 기여자가 측정할 때만 사용합니다. 실험용 `p2-worker-luna-reviewer-medium` 프로필은 공개 패키지의 기본값, 고정 sandbox 권한, 설치한 사용자의 설정을 바꾸지 않습니다. 공개 패키지의 `.codex-orchestration.toml`과 `--role-config`는 알려진 역할의 모델·추론 수준을 정하는 정상적인 방법으로 계속 사용할 수 있지만, 파일럿 평가 프로필이 아닙니다. 따라서 acceptance 평가의 입력이나 출시 근거로 사용할 수 없습니다. P2가 속도 기준을 통과했다는 결론도 아직 없습니다.
+
 ## 산출물 위치와 범위 한계
 
 컨트롤러는 대상 workspace 밖의 새 빈 output directory를 요구합니다. 실행 전에 그곳에 `events.jsonl`, `diagnostics.log`, `final.txt`, `dispatches.jsonl`, `route-summary.json`을 만들고, 기존 디렉터리나 심볼릭 링크·junction·reparse point가 있는 경로는 거부합니다.

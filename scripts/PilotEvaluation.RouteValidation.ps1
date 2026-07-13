@@ -3,11 +3,40 @@ $script:PilotDispatchFields = @(
     'requested_role', 'agent_id', 'thread_id', 'model', 'reasoning_effort', 'sandbox',
     'started_at', 'completed_at', 'completion', 'exit_code', 'failure', 'source_rollout'
 )
-$script:PilotRoleTuples = @{
-    'deep-reasoner' = @('gpt-5.6-sol', 'xhigh', 'read-only')
-    worker = @('gpt-5.6-terra', 'medium', 'workspace-write')
-    runner = @('gpt-5.6-luna', 'low', 'read-only')
-    reviewer = @('gpt-5.6-terra', 'high', 'read-only')
+
+function Get-PilotRouteExpectedRoleTuples {
+    param([Parameter(Mandatory = $true)][object]$ResolvedPilotRoleProfile)
+
+    $ProfileType = 'PilotResolvedRoleProfile' -as [type]
+    if ($null -eq $ProfileType -or $ResolvedPilotRoleProfile.GetType() -ne $ProfileType) {
+        throw 'Route telemetry requires the resolver-produced immutable pilot role profile.'
+    }
+    $Expected = @{}
+    foreach ($Tuple in @($ResolvedPilotRoleProfile.tuples)) {
+        if (
+            $Tuple.role -isnot [string] -or
+            $Tuple.model -isnot [string] -or
+            $Tuple.reasoning_effort -isnot [string] -or
+            [string]::IsNullOrWhiteSpace([string]$Tuple.role) -or
+            [string]::IsNullOrWhiteSpace([string]$Tuple.model) -or
+            [string]::IsNullOrWhiteSpace([string]$Tuple.reasoning_effort) -or
+            $Tuple.role -cnotin $script:PilotProfileRoles -or
+            $Expected.ContainsKey([string]$Tuple.role)
+        ) {
+            throw 'Route telemetry received an invalid resolved pilot role profile tuple.'
+        }
+        $Expected[[string]$Tuple.role] = @(
+            [string]$Tuple.model,
+            [string]$Tuple.reasoning_effort,
+            (Get-CodexExpectedSandbox -Role ([string]$Tuple.role))
+        )
+    }
+    foreach ($Role in $script:PilotProfileRoles) {
+        if (-not $Expected.ContainsKey($Role)) {
+            throw "Route telemetry resolved profile is missing role '$Role'."
+        }
+    }
+    return $Expected
 }
 
 function Test-PilotStringArray {
@@ -48,6 +77,7 @@ function Test-PilotDispatches {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][string[]]$ActualRoute,
+        [Parameter(Mandatory = $true)][hashtable]$ExpectedRoleTuples,
         [Parameter(Mandatory = $true)][string]$SessionRoot,
         [Parameter(Mandatory = $true)]
         [AllowEmptyCollection()]
@@ -100,11 +130,11 @@ function Test-PilotDispatches {
             $Errors.Add("dispatch $Index role does not match actual_route")
         }
         $Role = [string]$Dispatch.requested_role
-        if (-not $script:PilotRoleTuples.ContainsKey($Role)) {
+        if (-not $ExpectedRoleTuples.ContainsKey($Role)) {
             $Errors.Add("dispatch $Index role is unsupported")
         }
         else {
-            $Tuple = $script:PilotRoleTuples[$Role]
+            $Tuple = $ExpectedRoleTuples[$Role]
             if (
                 $Dispatch.model -cne $Tuple[0] -or
                 $Dispatch.reasoning_effort -cne $Tuple[1] -or
@@ -155,6 +185,7 @@ function Test-PilotRouteTelemetry {
         [Parameter(Mandatory = $true)][string]$SummaryPath,
         [Parameter(Mandatory = $true)][string]$DispatchPath,
         [Parameter(Mandatory = $true)][string[]]$ExpectedRoute,
+        [Parameter(Mandatory = $true)][object]$ResolvedPilotRoleProfile,
         [Parameter(Mandatory = $true)][hashtable]$ExpectedArtifacts,
         [Parameter(Mandatory = $true)][string]$SessionRoot,
         [Parameter(Mandatory = $true)][string]$DiagnosticsPath
@@ -162,6 +193,13 @@ function Test-PilotRouteTelemetry {
     $Errors = [System.Collections.Generic.List[string]]::new()
     $RecoveryCount = 0
     $SummarySuccess = $false
+    $ExpectedRoleTuples = $null
+    try {
+        $ExpectedRoleTuples = Get-PilotRouteExpectedRoleTuples -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+    }
+    catch {
+        $Errors.Add('route telemetry resolved pilot role profile is invalid')
+    }
     if (-not (Test-Path -LiteralPath $SummaryPath -PathType Leaf)) {
         $Errors.Add('route summary is missing')
     }
@@ -216,11 +254,14 @@ function Test-PilotRouteTelemetry {
                         $Errors.Add("route summary $Artifact path is invalid")
                     }
                 }
-                Test-PilotDispatches `
-                    -Path $DispatchPath `
-                    -ActualRoute $AllowedActual `
-                    -SessionRoot $SessionRoot `
-                    -Errors $Errors
+                if ($null -ne $ExpectedRoleTuples) {
+                    Test-PilotDispatches `
+                        -Path $DispatchPath `
+                        -ActualRoute $AllowedActual `
+                        -ExpectedRoleTuples $ExpectedRoleTuples `
+                        -SessionRoot $SessionRoot `
+                        -Errors $Errors
+                }
             }
         }
         catch {

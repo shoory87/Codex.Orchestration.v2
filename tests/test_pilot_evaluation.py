@@ -359,6 +359,163 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
                 expected_routes[row["case"]],
             )
 
+    def test_p2_profile_changes_only_orchestrated_case_three_role_tuples(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "all",
+            "-Cases",
+            "3",
+            "-RoleProfile",
+            "p2-worker-luna-reviewer-medium",
+            "-RunId",
+            "profile-p2-case-three",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = self.read_rows("profile-p2-case-three")
+        baseline = next(row for row in rows if row["mode"] == "baseline")
+        baseline_capture = json.loads(
+            Path(baseline["final"])
+            .with_name("captured-invocation.json")
+            .read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            baseline_capture,
+            {
+                "model": "gpt-5.6-sol",
+                "reasoning_effort": "high",
+                "sandbox": "workspace-write",
+                "role_session": False,
+            },
+        )
+        orchestrated = next(row for row in rows if row["mode"] == "orchestrated")
+        dispatches = [
+            json.loads(line)
+            for line in Path(orchestrated["telemetry"])
+            .read_text(encoding="utf-8-sig")
+            .splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(
+            [(entry["requested_role"], entry["model"], entry["reasoning_effort"], entry["sandbox"])
+            for entry in dispatches],
+            [
+                ("worker", "gpt-5.6-luna", "medium", "workspace-write"),
+                ("reviewer", "gpt-5.6-terra", "medium", "read-only"),
+            ],
+        )
+        self.assertEqual(baseline["orchestrated_profile_name"], "")
+        self.assertEqual(baseline["orchestrated_profile_sha256"], "")
+        self.assertEqual(baseline["orchestrated_profile_tuples"], "")
+        self.assertEqual(baseline["baseline_model"], "gpt-5.6-sol")
+        self.assertEqual(baseline["baseline_reasoning_effort"], "high")
+        self.assertEqual(baseline["baseline_sandbox"], "workspace-write")
+        self.assertEqual(baseline["baseline_profile_override"], "False")
+        self.assertEqual(orchestrated["orchestrated_profile_name"], "p2-worker-luna-reviewer-medium")
+        self.assertRegex(orchestrated["orchestrated_profile_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(orchestrated["baseline_model"], "")
+        acceptance = json.loads(
+            self.result_dir("profile-p2-case-three").joinpath("acceptance.json").read_text(
+                encoding="utf-8-sig"
+            )
+        )
+        self.assertEqual(
+            acceptance["role_profiles"]["orchestrated"]["name"],
+            "p2-worker-luna-reviewer-medium",
+        )
+        self.assertEqual(
+            acceptance["role_profiles"]["orchestrated"]["sha256"],
+            orchestrated["orchestrated_profile_sha256"],
+        )
+        self.assertEqual(acceptance["role_profiles"]["baseline"]["profile_override"], False)
+        for dispatch in dispatches:
+            capture = json.loads(
+                Path(orchestrated["telemetry"])
+                .parent.joinpath(
+                    f"dispatch-{dispatches.index(dispatch) + 1:02d}-{dispatch['requested_role']}",
+                    "captured-invocation.json",
+                )
+                .read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                (capture["model"], capture["reasoning_effort"], capture["sandbox"]),
+                (dispatch["model"], dispatch["reasoning_effort"], dispatch["sandbox"]),
+            )
+
+    def test_explicit_default_profile_preserves_case_three_contract(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "all",
+            "-Cases",
+            "3",
+            "-RoleProfile",
+            "default",
+            "-RunId",
+            "profile-default-case-three",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        rows = self.read_rows("profile-default-case-three")
+        self.assertTrue(all(row["telemetry_validation_ok"] == "True" for row in rows))
+        orchestrated = next(row for row in rows if row["mode"] == "orchestrated")
+        dispatches = [
+            json.loads(line)
+            for line in Path(orchestrated["telemetry"])
+            .read_text(encoding="utf-8-sig")
+            .splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(
+            [(entry["requested_role"], entry["model"], entry["reasoning_effort"], entry["sandbox"])
+            for entry in dispatches],
+            [
+                ("worker", "gpt-5.6-terra", "medium", "workspace-write"),
+                ("reviewer", "gpt-5.6-terra", "high", "read-only"),
+            ],
+        )
+
+    def test_rejects_nondefault_or_unknown_profile_before_baseline_fixture_dispatch(self) -> None:
+        rejected_profiles = (
+            "p2-worker-luna-reviewer-medium",
+            "custom-model",
+            "..\\profile-injection",
+        )
+        for index, profile in enumerate(rejected_profiles):
+            with self.subTest(profile=profile):
+                run_id = f"profile-baseline-reject-{index}"
+                result = self.run_runner(
+                    "-Mode",
+                    "baseline",
+                    "-Cases",
+                    "3",
+                    "-RoleProfile",
+                    profile,
+                    "-RunId",
+                    run_id,
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                captures = list(self.result_dir(run_id).rglob("captured-invocation.json"))
+                self.assertEqual(captures, [])
+
+    def test_rejects_unknown_profile_before_all_mode_fixture_dispatch(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "all",
+            "-Cases",
+            "3",
+            "-RoleProfile",
+            "default,p2-worker-luna-reviewer-medium",
+            "-RunId",
+            "profile-mixed-reject",
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(
+            list(self.result_dir("profile-mixed-reject").rglob("captured-invocation.json")),
+            [],
+        )
+
     def test_wrapper_failure_makes_aggregate_run_fail_after_writing_summary(self) -> None:
         result = self.run_runner(
             "-Mode",

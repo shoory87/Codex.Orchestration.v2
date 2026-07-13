@@ -132,6 +132,27 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
     def test_rejects_wrong_sandbox(self) -> None:
         self.assert_telemetry_failure("route-sandbox", {"PILOT_STUB_SANDBOX_OVERRIDE": "wrong-sandbox"})
 
+    def test_p2_profile_rejects_a_default_worker_tuple_in_dispatch_and_rollout(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "orchestrated",
+            "-Cases",
+            "3",
+            "-RoleProfile",
+            "p2-worker-luna-reviewer-medium",
+            "-RunId",
+            "p2-default-worker-tuple",
+            environment={"PILOT_STUB_MODEL_OVERRIDE": "gpt-5.6-terra"},
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        row = self.read_rows("p2-default-worker-tuple")[0]
+        self.assertEqual(row["telemetry_validation_ok"], "False")
+        self.assertIn(
+            "tuple is invalid",
+            Path(row["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
+
     def test_accepts_orchestrated_role_events_without_terminal_thread_id_when_rollouts_bind(self) -> None:
         result = self.run_runner(
             "-Mode", "orchestrated", "-Cases", "3", "-RunId", "terminal-without-thread-id",

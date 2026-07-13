@@ -13,6 +13,20 @@ from tests.pilot_evaluation_test_support import ROOT
 
 
 ACCEPTANCE_MODULE = ROOT / "scripts" / "PilotEvaluation.Acceptance.ps1"
+ROLE_PROFILE_TUPLES = {
+    "default": (
+        ("deep-reasoner", "gpt-5.6-sol", "xhigh"),
+        ("worker", "gpt-5.6-terra", "medium"),
+        ("runner", "gpt-5.6-luna", "low"),
+        ("reviewer", "gpt-5.6-terra", "high"),
+    ),
+    "p2-worker-luna-reviewer-medium": (
+        ("deep-reasoner", "gpt-5.6-sol", "xhigh"),
+        ("worker", "gpt-5.6-luna", "medium"),
+        ("runner", "gpt-5.6-luna", "medium"),
+        ("reviewer", "gpt-5.6-terra", "medium"),
+    ),
+}
 
 
 class PilotAcceptanceTests(unittest.TestCase):
@@ -39,7 +53,18 @@ class PilotAcceptanceTests(unittest.TestCase):
         baseline_seconds: float = 10.0,
         orchestrated_seconds: float = 12.5,
         delegated: bool = True,
+        role_profile: str = "default",
     ) -> list[dict[str, str | int | float]]:
+        tuples = [
+            {"role": role, "model": model, "reasoning_effort": reasoning_effort}
+            for role, model, reasoning_effort in ROLE_PROFILE_TUPLES[role_profile]
+        ]
+        profile_lines = [f"name={role_profile}"] + [
+            f"role={role};model={model};reasoning_effort={reasoning_effort}"
+            for role, model, reasoning_effort in ROLE_PROFILE_TUPLES[role_profile]
+        ]
+        profile_hash = hashlib.sha256("\n".join(profile_lines).encode("utf-8")).hexdigest()
+        profile_tuples = json.dumps(tuples, separators=(",", ":"))
         rows: list[dict[str, str | int | float]] = []
         for case in cases:
             case_name = f"{case:02d}-case"
@@ -55,6 +80,13 @@ class PilotAcceptanceTests(unittest.TestCase):
                     "case_validation_ok": "True",
                     "recovery_count": 0,
                     "telemetry": "",
+                    "orchestrated_profile_name": "",
+                    "orchestrated_profile_sha256": "",
+                    "orchestrated_profile_tuples": "",
+                    "baseline_model": "gpt-5.6-sol",
+                    "baseline_reasoning_effort": "high",
+                    "baseline_sandbox": "workspace-write",
+                    "baseline_profile_override": False,
                 }
             )
             rows.append(
@@ -69,6 +101,13 @@ class PilotAcceptanceTests(unittest.TestCase):
                     "case_validation_ok": "True",
                     "recovery_count": 0,
                     "telemetry": str(self.write_dispatches(case_name, delegated)),
+                    "orchestrated_profile_name": role_profile,
+                    "orchestrated_profile_sha256": profile_hash,
+                    "orchestrated_profile_tuples": profile_tuples,
+                    "baseline_model": "",
+                    "baseline_reasoning_effort": "",
+                    "baseline_sandbox": "",
+                    "baseline_profile_override": "",
                 }
             )
         return rows
@@ -87,6 +126,7 @@ class PilotAcceptanceTests(unittest.TestCase):
         clone_safety_ok: bool = True,
         manifest_safety_ok: bool = True,
         additional_errors: tuple[str, ...] = (),
+        role_profile: str = "default",
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, object], Path]:
         rows_path = self.root / "rows.json"
         result_path = self.root / f"{gate}-acceptance.json"
@@ -113,10 +153,14 @@ class PilotAcceptanceTests(unittest.TestCase):
                 "PILOT_ACCEPTANCE_CLONE_SAFETY": str(clone_safety_ok),
                 "PILOT_ACCEPTANCE_MANIFEST_SAFETY": str(manifest_safety_ok),
                 "PILOT_ACCEPTANCE_ADDITIONAL_ERRORS": json.dumps(additional_errors),
+                "PILOT_ACCEPTANCE_PROFILE_ROOT": str(ROOT),
+                "PILOT_ACCEPTANCE_PROFILE": role_profile,
             }
         )
         script = r'''
 $ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_ACCEPTANCE_PROFILE_ROOT 'scripts\PilotEvaluation.SafeIO.ps1')
+. (Join-Path $env:PILOT_ACCEPTANCE_PROFILE_ROOT 'scripts\PilotEvaluation.Profiles.ps1')
 . $env:PILOT_ACCEPTANCE_MODULE
 $decodedRows = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:PILOT_ACCEPTANCE_ROWS | ConvertFrom-Json
 $rows = @($decodedRows | ForEach-Object { $_ })
@@ -133,6 +177,7 @@ $arguments = @{
     SourceDirtyAfter = [System.Convert]::ToBoolean($env:PILOT_ACCEPTANCE_SOURCE_DIRTY_AFTER)
     CloneSafetyOk = [System.Convert]::ToBoolean($env:PILOT_ACCEPTANCE_CLONE_SAFETY)
     ManifestSafetyOk = [System.Convert]::ToBoolean($env:PILOT_ACCEPTANCE_MANIFEST_SAFETY)
+    ResolvedPilotRoleProfile = (Resolve-PilotRoleProfile -Root $env:PILOT_ACCEPTANCE_PROFILE_ROOT -RoleProfile $env:PILOT_ACCEPTANCE_PROFILE)
 }
 if (-not [string]::IsNullOrWhiteSpace($env:PILOT_ACCEPTANCE_SMOKE)) {
     $arguments.SmokeAcceptancePath = $env:PILOT_ACCEPTANCE_SMOKE
@@ -168,7 +213,7 @@ exit 1
         result, artifact, artifact_path = self.invoke(rows, gate="smoke", cases=(1, 3, 7))
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(artifact["schema_version"], 1)
+        self.assertEqual(artifact["schema_version"], 2)
         self.assertEqual(artifact["status"], "passed")
         self.assertEqual(artifact["stage"], "post-dispatch")
         self.assertEqual(artifact["matrix"], {"mode": "all", "cases": [1, 3, 7], "expected_rows": 6, "actual_rows": 6})
@@ -181,6 +226,93 @@ exit 1
         self.assertEqual(artifact["input_summary"]["path"], str(self.root / "smoke-summary.csv"))
         self.assertEqual(artifact["input_summary"]["commit_sha"], "a" * 40)
         self.assertEqual(json.loads(artifact_path.read_text(encoding="utf-8-sig")), artifact)
+
+    def test_p2_profile_evidence_binds_the_resolved_hash_and_complete_role_tuples(self) -> None:
+        rows = self.rows_for(
+            (1, 3, 7),
+            orchestrated_seconds=12.5,
+            role_profile="p2-worker-luna-reviewer-medium",
+        )
+
+        result, artifact, _ = self.invoke(
+            rows,
+            gate="smoke",
+            cases=(1, 3, 7),
+            role_profile="p2-worker-luna-reviewer-medium",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        profile = artifact["role_profiles"]["orchestrated"]
+        self.assertEqual(profile["name"], "p2-worker-luna-reviewer-medium")
+        self.assertRegex(profile["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            profile["tuples"],
+            [
+                {"role": "deep-reasoner", "model": "gpt-5.6-sol", "reasoning_effort": "xhigh"},
+                {"role": "worker", "model": "gpt-5.6-luna", "reasoning_effort": "medium"},
+                {"role": "runner", "model": "gpt-5.6-luna", "reasoning_effort": "medium"},
+                {"role": "reviewer", "model": "gpt-5.6-terra", "reasoning_effort": "medium"},
+            ],
+        )
+        self.assertEqual(
+            artifact["role_profiles"]["baseline"],
+            {
+                "model": "gpt-5.6-sol",
+                "reasoning_effort": "high",
+                "sandbox": "workspace-write",
+                "profile_override": False,
+            },
+        )
+
+    def test_acceptance_rejects_a_fake_success_summary_without_profile_evidence(self) -> None:
+        rows = self.rows_for((1, 3, 7), orchestrated_seconds=12.5)
+        for row in rows:
+            for field in (
+                "orchestrated_profile_name",
+                "orchestrated_profile_sha256",
+                "orchestrated_profile_tuples",
+                "baseline_model",
+                "baseline_reasoning_effort",
+                "baseline_sandbox",
+                "baseline_profile_override",
+            ):
+                row.pop(field)
+
+        result, artifact, _ = self.invoke(rows, gate="smoke", cases=(1, 3, 7))
+
+        self.assert_failed(result)
+        self.assertEqual(artifact["status"], "failed")
+        self.assertIn("profile", "\n".join(artifact["errors"]).lower())
+
+    def test_p2_profile_evidence_rejects_hash_tuple_and_baseline_contamination(self) -> None:
+        cases = (1, 3, 7)
+        expected_tuples = json.dumps(
+            [
+                {"role": role, "model": model, "reasoning_effort": reasoning_effort}
+                for role, model, reasoning_effort in ROLE_PROFILE_TUPLES["default"]
+            ],
+            separators=(",", ":"),
+        )
+        mutations = (
+            ("hash", "orchestrated", "orchestrated_profile_sha256", "0" * 64),
+            ("tuple", "orchestrated", "orchestrated_profile_tuples", expected_tuples),
+            ("baseline", "baseline", "orchestrated_profile_name", "p2-worker-luna-reviewer-medium"),
+        )
+        for name, mode, field, value in mutations:
+            with self.subTest(name=name):
+                rows = self.rows_for(cases, role_profile="p2-worker-luna-reviewer-medium")
+                next(row for row in rows if row["mode"] == mode)[field] = value
+
+                result, artifact, _ = self.invoke(
+                    rows,
+                    gate="smoke",
+                    cases=cases,
+                    role_profile="p2-worker-luna-reviewer-medium",
+                )
+
+                self.assert_failed(result)
+                self.assertEqual(artifact["status"], "failed")
+                self.assertIn("profile", "\n".join(artifact["errors"]).lower())
 
     def test_rejects_latency_more_than_twenty_five_percent_above_baseline(self) -> None:
         rows = self.rows_for((1, 3, 7), orchestrated_seconds=12.51)
@@ -296,6 +428,26 @@ exit 1
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(artifact["smoke_prerequisite"]["passed"])
+
+    def test_full_rejects_a_same_sha_smoke_from_a_different_named_profile(self) -> None:
+        smoke_rows = self.rows_for((1, 3, 7))
+        smoke_result, _, smoke_path = self.invoke(smoke_rows, gate="smoke", cases=(1, 3, 7))
+        self.assertEqual(smoke_result.returncode, 0, smoke_result.stdout + smoke_result.stderr)
+        full_rows = self.rows_for(
+            tuple(range(1, 9)), role_profile="p2-worker-luna-reviewer-medium"
+        )
+
+        result, artifact, _ = self.invoke(
+            full_rows,
+            gate="full",
+            cases=tuple(range(1, 9)),
+            smoke_path=smoke_path,
+            role_profile="p2-worker-luna-reviewer-medium",
+        )
+
+        self.assert_failed(result)
+        self.assertFalse(artifact["smoke_prerequisite"]["passed"])
+        self.assertIn("profile", "\n".join(artifact["errors"]).lower())
 
     def test_full_rejects_missing_mismatched_and_tampered_smoke_artifacts(self) -> None:
         full_rows = self.rows_for(tuple(range(1, 9)))

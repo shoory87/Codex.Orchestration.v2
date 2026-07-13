@@ -40,6 +40,12 @@ MODEL_BY_ROLE = {
     "runner": ("gpt-5.6-luna", "low", "read-only"),
     "reviewer": ("gpt-5.6-terra", "high", "read-only"),
 }
+P2_MODEL_BY_ROLE = {
+    "deep-reasoner": ("gpt-5.6-sol", "xhigh", "read-only"),
+    "worker": ("gpt-5.6-luna", "medium", "workspace-write"),
+    "runner": ("gpt-5.6-luna", "medium", "read-only"),
+    "reviewer": ("gpt-5.6-terra", "medium", "read-only"),
+}
 
 
 def requested_roles(prompt: str) -> tuple[str, ...]:
@@ -121,8 +127,9 @@ def main() -> int:
     requested_effort = reasoning_effort(arguments)
     requested_sandbox = option_value(arguments, "--sandbox") if "--sandbox" in arguments else ""
     requested_tuple = (requested_model, requested_effort, requested_sandbox)
-    role = (
-        next(
+    role = ""
+    if "--strict-config" in arguments:
+        role = next(
             (
                 name
                 for name, configured_tuple in MODEL_BY_ROLE.items()
@@ -130,9 +137,16 @@ def main() -> int:
             ),
             "",
         )
-        if "--strict-config" in arguments
-        else ""
-    )
+        if not role:
+            dispatch_role = final_path.parent.name.removeprefix("dispatch-").split("-", 1)[-1]
+            role = next(
+                (
+                    name
+                    for name, configured_tuple in P2_MODEL_BY_ROLE.items()
+                    if configured_tuple == requested_tuple and name == dispatch_role
+                ),
+                "",
+            )
     is_role_session = bool(role)
     if (
         os.environ.get("PILOT_STUB_CAPTURE_INITIAL_CASE_SEVEN") == "1"

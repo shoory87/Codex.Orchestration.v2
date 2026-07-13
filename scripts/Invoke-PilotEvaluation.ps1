@@ -7,6 +7,7 @@ param(
     [string]$RunId = '',
     [ValidateSet('none', 'smoke', 'full')]
     [string]$Gate = 'none',
+    [string]$RoleProfile = 'default',
     [string]$SmokeAcceptancePath = ''
 )
 
@@ -21,6 +22,7 @@ $FailureArtifactRoot = Join-Path $Root 'work\pilot-failure-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
 . (Join-Path $PSScriptRoot 'CodexOrchestration.Common.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.SafeIO.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.Profiles.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RunRoots.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutIO.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutValidation.ps1')
@@ -47,11 +49,24 @@ function Get-OrchestratedRoute {
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
 }
+
 $CaseNumbers = @()
 $SourceBefore = [pscustomobject]@{ dirty = $true; commit_sha = '' }
+$RequestedProfile = $null
+$RequestedProfileEvidence = $null
+$RequestedProfileTupleJson = ''
 try {
     $SourceBefore = Get-PilotSourceState -Root $Root
     $CaseNumbers = @(Get-CaseNumbers -Values $Cases)
+    $RequestedProfile = Resolve-PilotRoleProfile -Root $Root -RoleProfile $RoleProfile
+    $RequestedProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence -ResolvedPilotRoleProfile $RequestedProfile
+    if (-not $RequestedProfileEvidence.valid) {
+        throw 'Resolved pilot role profile evidence is invalid.'
+    }
+    $RequestedProfileTupleJson = Get-PilotAcceptanceProfileTupleJson -ProfileEvidence $RequestedProfileEvidence
+    if ($Mode -eq 'baseline' -and $RequestedProfile.name -cne 'default') {
+        throw 'A non-default pilot role profile cannot be used with baseline dispatch.'
+    }
     if ($CaseNumbers -contains 1) {
         Assert-CaseOneBoundaries
     }
@@ -63,8 +78,9 @@ try {
         -Mode $Mode `
         -Cases $CaseNumbers `
         -CommitSha $SourceBefore.commit_sha `
+        -ResolvedPilotRoleProfile $RequestedProfile `
         -SmokeAcceptancePath $SmokeAcceptancePath
-    python (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all
+    python (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all --role-profile $RoleProfile
     if ($LASTEXITCODE -ne 0) {
         throw 'Static orchestration contract validation failed.'
     }
@@ -136,6 +152,12 @@ foreach ($CurrentMode in $Modes) {
         $Workspace = Get-PilotFreshChildPath -Root $WorkspaceRunDirectory -Identifier "$CurrentMode-$CaseName"
         New-IsolatedWorkspace -Destination $Workspace -OwnedRoot $WorkspaceRunDirectory
         Initialize-PilotCaseFixture -Case $Case -Workspace $Workspace
+        $ResolvedCloneProfile = if ($CurrentMode -eq 'orchestrated') {
+            Resolve-PilotRoleProfile -Root $Workspace -RoleProfile $RoleProfile
+        }
+        else {
+            $null
+        }
         $EventsPath = Join-Path $CaseDirectory 'events.jsonl'
         $DiagnosticsPath = Join-Path $CaseDirectory 'diagnostics.log'
         $RawDiagnosticsPath = if ($CurrentMode -eq 'baseline') {
@@ -217,6 +239,7 @@ foreach ($CurrentMode in $Modes) {
                     -Workspace $Workspace `
                     -Route ($ExpectedRoute -join ',') `
                     -TaskPrompt $TaskPrompt `
+                    -ResolvedPilotRoleProfile $ResolvedCloneProfile `
                     -OutputDirectory $CaseDirectory 2> $RawDiagnosticsPath | Out-Null
                 $WrapperExitCode = $LASTEXITCODE
             }
@@ -239,6 +262,7 @@ foreach ($CurrentMode in $Modes) {
                 -SummaryPath $RouteSummaryPath `
                 -DispatchPath $TelemetryPath `
                 -ExpectedRoute $ExpectedRoute `
+                -ResolvedPilotRoleProfile $ResolvedCloneProfile `
                 -ExpectedArtifacts @{
                     events = $EventsPath
                     diagnostics = $DiagnosticsPath
@@ -324,6 +348,13 @@ foreach ($CurrentMode in $Modes) {
             final = $FinalPath
             telemetry = $TelemetryPath
             workspace = $Workspace
+            orchestrated_profile_name = if ($CurrentMode -eq 'orchestrated') { $RequestedProfileEvidence.name } else { '' }
+            orchestrated_profile_sha256 = if ($CurrentMode -eq 'orchestrated') { $RequestedProfileEvidence.sha256 } else { '' }
+            orchestrated_profile_tuples = if ($CurrentMode -eq 'orchestrated') { $RequestedProfileTupleJson } else { '' }
+            baseline_model = if ($CurrentMode -eq 'baseline') { 'gpt-5.6-sol' } else { '' }
+            baseline_reasoning_effort = if ($CurrentMode -eq 'baseline') { 'high' } else { '' }
+            baseline_sandbox = if ($CurrentMode -eq 'baseline') { 'workspace-write' } else { '' }
+            baseline_profile_override = if ($CurrentMode -eq 'baseline') { $false } else { '' }
         })
     }
 }
@@ -357,6 +388,7 @@ $AcceptanceResult = Invoke-PilotAcceptance `
     -SourceDirtyAfter $SourceAfter.dirty `
     -CloneSafetyOk $CloneSafetyOk `
     -ManifestSafetyOk $ManifestSafetyOk `
+    -ResolvedPilotRoleProfile $RequestedProfile `
     -SmokeAcceptancePath $SmokeAcceptancePath
 $AcceptancePath = Join-Path $RunDirectory 'acceptance.json'
 Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $AcceptancePath
@@ -401,6 +433,7 @@ catch {
         -SummaryPath $SummaryPath `
         -CloneSafetyOk $CloneSafetyOk `
         -ManifestSafetyOk $ManifestSafetyOk `
+        -ResolvedPilotRoleProfile $RequestedProfile `
         -SmokeAcceptancePath $SmokeAcceptancePath
     Write-Host "Pilot acceptance: $AcceptancePath"
     [Console]::Error.WriteLine("Pilot evaluation failed: $Reason")
