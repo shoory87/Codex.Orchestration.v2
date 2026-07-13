@@ -4,7 +4,10 @@ param(
     [string]$Mode = 'all',
     [object]$Cases = (1..8),
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')]
-    [string]$RunId = ''
+    [string]$RunId = '',
+    [ValidateSet('none', 'smoke', 'full')]
+    [string]$Gate = 'none',
+    [string]$SmokeAcceptancePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,8 +15,13 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $PromptDir = Join-Path $Root 'tests\pilot-prompts'
 $FixtureDir = Join-Path $Root 'tests\pilot-fixtures'
 $ResultRoot = Join-Path $Root 'work\pilot-results'
+$WorkspaceRoot = Join-Path $Root 'work\pilot-workspaces'
+$PreDispatchArtifactRoot = Join-Path $Root 'work\pilot-preflight-results'
+$FailureArtifactRoot = Join-Path $Root 'work\pilot-failure-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Common.ps1')
+. (Join-Path $PSScriptRoot 'CodexOrchestration.Common.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.SafeIO.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.RunRoots.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutIO.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RolloutValidation.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.RouteValidation.ps1')
@@ -22,6 +30,8 @@ $ResultRoot = Join-Path $Root 'work\pilot-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.ProcessEvidence.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.CommandEvidence.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.CacheEvidence.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.Acceptance.ps1')
+. (Join-Path $PSScriptRoot 'PilotEvaluation.Execution.ps1')
 
 function Get-OrchestratedRoute {
     param([int]$Case)
@@ -34,30 +44,80 @@ function Get-OrchestratedRoute {
     return @('deep-reasoner', 'worker', 'reviewer')
 }
 
-$CaseNumbers = @(Get-CaseNumbers -Values $Cases)
-if ($CaseNumbers -contains 1) {
-    Assert-CaseOneBoundaries
-}
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
 }
-$RunDirectory = Initialize-RunDirectory -Identifier $RunId
+$CaseNumbers = @()
+$SourceBefore = [pscustomobject]@{ dirty = $true; commit_sha = '' }
+try {
+    $SourceBefore = Get-PilotSourceState -Root $Root
+    $CaseNumbers = @(Get-CaseNumbers -Values $Cases)
+    if ($CaseNumbers -contains 1) {
+        Assert-CaseOneBoundaries
+    }
+    if ($SourceBefore.dirty) {
+        throw 'Source worktree must be clean before pilot evaluation.'
+    }
+    Assert-PilotPreDispatchGate `
+        -Gate $Gate `
+        -Mode $Mode `
+        -Cases $CaseNumbers `
+        -CommitSha $SourceBefore.commit_sha `
+        -SmokeAcceptancePath $SmokeAcceptancePath
+    python (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Static orchestration contract validation failed.'
+    }
+    $PilotPythonExecutable = if (@($CaseNumbers | Where-Object { $_ -ge 3 }).Count -gt 0) {
+        Get-PilotPythonExecutable
+    }
+    $PilotPythonExecutable = if ($null -eq $PilotPythonExecutable) { '' } else { $PilotPythonExecutable }
+}
+catch {
+    $Reason = $_.Exception.Message
+    $AcceptancePath = Write-PilotFailureAcceptanceArtifact `
+        -ArtifactRoots @($PreDispatchArtifactRoot, $FailureArtifactRoot) `
+        -RunId $RunId `
+        -Gate $Gate `
+        -Mode $Mode `
+        -Cases $CaseNumbers `
+        -CommitSha ([string]$SourceBefore.commit_sha) `
+        -SourceDirtyBefore ([bool]$SourceBefore.dirty) `
+        -SourceDirtyAfter ([bool]$SourceBefore.dirty) `
+        -Reason $Reason `
+        -SmokeAcceptancePath $SmokeAcceptancePath
+    Write-Host "Pilot acceptance: $AcceptancePath"
+    [Console]::Error.WriteLine("Pilot pre-dispatch failed: $Reason")
+    exit 1
+}
+$DispatchStarted = $false
+$RunDirectory = ''
+$WorkspaceRunDirectory = ''
+$SummaryPath = ''
+$Rows = [System.Collections.Generic.List[object]]::new()
+$HasFailures = $false
+$CloneSafetyOk = $false
+$ManifestSafetyOk = $false
+$SourceAfter = $SourceBefore
+try {
+$RunRoots = New-PilotEvaluationRunRoots `
+    -ArtifactRoot $ResultRoot `
+    -WorkspaceRoot $WorkspaceRoot `
+    -Identifier $RunId
+$RunDirectory = [string]$RunRoots.artifacts
+$WorkspaceRunDirectory = [string]$RunRoots.workspaces
 $CodexHome = [Environment]::GetEnvironmentVariable('CODEX_HOME', 'Process')
 if ([string]::IsNullOrWhiteSpace($CodexHome)) {
     $CodexHome = Join-Path $HOME '.codex'
 }
 $SessionRoot = Join-Path $CodexHome 'sessions'
-python (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all
-if ($LASTEXITCODE -ne 0) {
-    throw 'Static orchestration contract validation failed.'
-}
 $Modes = if ($Mode -eq 'all') { @('baseline', 'orchestrated') } else { @($Mode) }
-$PilotPythonExecutable = if (@($CaseNumbers | Where-Object { $_ -ge 3 }).Count -gt 0) {
-    Get-PilotPythonExecutable
+$PilotCodexExecutable = if ($Modes -contains 'baseline') {
+    Resolve-CodexTrustedExecutable -Workspace $Root
 }
-$PilotPythonExecutable = if ($null -eq $PilotPythonExecutable) { '' } else { $PilotPythonExecutable }
-$Rows = [System.Collections.Generic.List[object]]::new()
-$HasFailures = $false
+else {
+    ''
+}
 $Separator = [Environment]::NewLine
 
 foreach ($CurrentMode in $Modes) {
@@ -68,18 +128,21 @@ foreach ($CurrentMode in $Modes) {
             throw "Expected one prompt for case $Case, found $($PromptFile.Count)."
         }
         $CaseName = [System.IO.Path]::GetFileNameWithoutExtension($PromptFile[0].Name)
-        $CaseDirectory = Join-Path $RunDirectory "$CurrentMode-$CaseName"
-        New-Item -ItemType Directory -Path $CaseDirectory | Out-Null
-        $Workspace = Join-Path $CaseDirectory 'workspace'
-        New-IsolatedWorkspace -Destination $Workspace
+        $CaseDirectory = Get-PilotFreshChildPath -Root $RunDirectory -Identifier "$CurrentMode-$CaseName"
+        $Workspace = Get-PilotFreshChildPath -Root $WorkspaceRunDirectory -Identifier "$CurrentMode-$CaseName"
+        New-IsolatedWorkspace -Destination $Workspace -OwnedRoot $WorkspaceRunDirectory
         Initialize-PilotCaseFixture -Case $Case -Workspace $Workspace
         $EventsPath = Join-Path $CaseDirectory 'events.jsonl'
         $DiagnosticsPath = Join-Path $CaseDirectory 'diagnostics.log'
-        $RawDiagnosticsPath = Join-Path $CaseDirectory 'diagnostics.raw'
+        $RawDiagnosticsPath = if ($CurrentMode -eq 'baseline') {
+            Join-Path $CaseDirectory 'diagnostics.raw'
+        }
+        else {
+            Join-Path $RunDirectory "$CurrentMode-$CaseName.diagnostics.raw"
+        }
         $FinalPath = Join-Path $CaseDirectory 'final.txt'
         $TelemetryPath = Join-Path $CaseDirectory 'dispatches.jsonl'
         $RouteSummaryPath = Join-Path $CaseDirectory 'route-summary.json'
-        New-Item -ItemType File -Path $DiagnosticsPath | Out-Null
         $TaskPrompt = Get-Content -Raw -Encoding UTF8 -LiteralPath $PromptFile[0].FullName
         if ($Case -ge 3) {
             $TaskPrompt = Add-PilotPythonExecutableInstruction `
@@ -92,12 +155,18 @@ foreach ($CurrentMode in $Modes) {
         $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         $PreviousErrorActionPreference = $ErrorActionPreference
         if ($CurrentMode -eq 'baseline') {
+            $CaseDirectory = New-PilotFreshDirectory -Root $RunDirectory -Identifier "$CurrentMode-$CaseName"
+            foreach ($ArtifactPath in @($EventsPath, $DiagnosticsPath, $RawDiagnosticsPath, $FinalPath, $TelemetryPath, $RouteSummaryPath)) {
+                Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $ArtifactPath
+            }
+            New-Item -ItemType File -Path $DiagnosticsPath | Out-Null
             $FullPrompt = "Do not spawn or use subagents. Complete this task directly as a single Sol agent.$Separator$Separator$TaskPrompt"
             $ExtraArgs = @('--sandbox', 'workspace-write', '--model', 'gpt-5.6-sol', '-c', 'model_reasoning_effort="high"')
             try {
                 $ErrorActionPreference = 'Continue'
+                $DispatchStarted = $true
                 $FullPrompt |
-                    & codex exec --cd $Workspace --skip-git-repo-check --json --output-last-message $FinalPath @ExtraArgs '-' 2> $RawDiagnosticsPath |
+                    & $PilotCodexExecutable exec --cd $Workspace --skip-git-repo-check --json --output-last-message $FinalPath @ExtraArgs '-' 2> $RawDiagnosticsPath |
                     Set-Content -Encoding UTF8 -LiteralPath $EventsPath
                 $ExitCode = $LASTEXITCODE
             }
@@ -109,8 +178,10 @@ foreach ($CurrentMode in $Modes) {
         else {
             $ExpectedRoute = @(Get-OrchestratedRoute -Case $Case)
             $WrapperPath = Join-Path $Workspace 'scripts\Invoke-CodexOrchestration.ps1'
+            Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $RawDiagnosticsPath
             try {
                 $ErrorActionPreference = 'Continue'
+                $DispatchStarted = $true
                 & $WrapperPath `
                     -Workspace $Workspace `
                     -Route ($ExpectedRoute -join ',') `
@@ -120,6 +191,9 @@ foreach ($CurrentMode in $Modes) {
             }
             finally {
                 $ErrorActionPreference = $PreviousErrorActionPreference
+            }
+            if (-not (Test-PilotSafeExistingDirectory -Path $CaseDirectory)) {
+                throw "Controller artifact directory is unsafe after wrapper execution: $CaseDirectory"
             }
             $TelemetryResult = Test-PilotRouteTelemetry `
                 -SummaryPath $RouteSummaryPath `
@@ -141,10 +215,13 @@ foreach ($CurrentMode in $Modes) {
         }
         $Stopwatch.Stop()
         if (Test-Path -LiteralPath $RawDiagnosticsPath) {
+            Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $RawDiagnosticsPath
+            Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $DiagnosticsPath
             Get-Content -LiteralPath $RawDiagnosticsPath | Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath
             Remove-Item -LiteralPath $RawDiagnosticsPath -Force
         }
         foreach ($ArtifactPath in @($EventsPath, $FinalPath, $TelemetryPath)) {
+            Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $ArtifactPath
             if (-not (Test-Path -LiteralPath $ArtifactPath -PathType Leaf)) {
                 New-Item -ItemType File -Path $ArtifactPath | Out-Null
             }
@@ -170,7 +247,7 @@ foreach ($CurrentMode in $Modes) {
             mode = $CurrentMode
             case = $CaseName
             exit_code = $ExitCode
-            elapsed_seconds = [math]::Round($Stopwatch.Elapsed.TotalSeconds, 2)
+            elapsed_seconds = $Stopwatch.Elapsed.TotalSeconds.ToString('R', [System.Globalization.CultureInfo]::InvariantCulture)
             event_validation_ok = [bool]$EventResult.valid
             final_validation_ok = [bool]$FinalValid
             telemetry_validation_ok = [bool]$TelemetryValid
@@ -186,8 +263,61 @@ foreach ($CurrentMode in $Modes) {
 }
 
 $SummaryPath = Join-Path $RunDirectory 'summary.csv'
+Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $SummaryPath
 $Rows | Export-Csv -NoTypeInformation -Encoding UTF8 -LiteralPath $SummaryPath
+$SourceAfter = Get-PilotSourceState -Root $Root
+$CloneSafetyOk = Test-PilotCloneSafetyEvidence `
+    -Workspaces @($Rows | ForEach-Object { [string]$_.workspace }) `
+    -CommitSha $SourceBefore.commit_sha
+$ManifestSafetyOk = Test-PilotManifestSafetyEvidence `
+    -Workspaces @($Rows | ForEach-Object { [string]$_.workspace })
+$AcceptanceResult = Invoke-PilotAcceptance `
+    -Rows @($Rows) `
+    -Gate $Gate `
+    -Mode $Mode `
+    -Cases $CaseNumbers `
+    -CommitSha $SourceBefore.commit_sha `
+    -SummaryPath $SummaryPath `
+    -SourceDirtyBefore $SourceBefore.dirty `
+    -SourceDirtyAfter $SourceAfter.dirty `
+    -CloneSafetyOk $CloneSafetyOk `
+    -ManifestSafetyOk $ManifestSafetyOk `
+    -SmokeAcceptancePath $SmokeAcceptancePath
+$AcceptancePath = Join-Path $RunDirectory 'acceptance.json'
+Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $AcceptancePath
+Write-PilotAcceptanceArtifact -Result $AcceptanceResult -Path $AcceptancePath
 Write-Host "Pilot results: $SummaryPath"
-if ($HasFailures) {
+Write-Host "Pilot acceptance: $AcceptancePath"
+if ($HasFailures -or ($Gate -ne 'none' -and $AcceptanceResult.status -cne 'passed')) {
+    exit 1
+}
+}
+catch {
+    $Reason = $_.Exception.Message
+    try {
+        $SourceAfter = Get-PilotSourceState -Root $Root
+    }
+    catch {
+        $SourceAfter = $SourceBefore
+    }
+    $Stage = if ($DispatchStarted) { 'post-dispatch' } else { 'pre-dispatch' }
+    $AcceptancePath = Write-PilotFailureAcceptanceArtifact `
+        -ArtifactRoots @($PreDispatchArtifactRoot, $FailureArtifactRoot) `
+        -RunId $RunId `
+        -Gate $Gate `
+        -Mode $Mode `
+        -Cases $CaseNumbers `
+        -CommitSha ([string]$SourceBefore.commit_sha) `
+        -SourceDirtyBefore ([bool]$SourceBefore.dirty) `
+        -SourceDirtyAfter ([bool]$SourceAfter.dirty) `
+        -Reason $Reason `
+        -Stage $Stage `
+        -Rows @($Rows) `
+        -SummaryPath $SummaryPath `
+        -CloneSafetyOk $CloneSafetyOk `
+        -ManifestSafetyOk $ManifestSafetyOk `
+        -SmokeAcceptancePath $SmokeAcceptancePath
+    Write-Host "Pilot acceptance: $AcceptancePath"
+    [Console]::Error.WriteLine("Pilot evaluation failed: $Reason")
     exit 1
 }

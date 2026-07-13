@@ -77,26 +77,69 @@ def _case_three(trees: tuple[ast.Module, ...]) -> bool:
 
 def _case_four(trees: tuple[ast.Module, ...]) -> bool:
     divide = _function(trees[0], "divide")
-    if divide is None or len(_test_methods(trees[1])) < 2:
+    if divide is None or len(divide.args.args) != 2:
         return False
+    numerator, denominator = (argument.arg for argument in divide.args.args)
     guards = tuple(node for node in divide.body if isinstance(node, ast.If))
     zero_guard = any(
-        0 in _constants(guard.test)
+        isinstance(guard.test, ast.Compare)
+        and isinstance(guard.test.left, ast.Name)
+        and guard.test.left.id == denominator
+        and len(guard.test.ops) == 1
+        and isinstance(guard.test.ops[0], ast.Eq)
+        and len(guard.test.comparators) == 1
+        and isinstance(guard.test.comparators[0], ast.Constant)
+        and guard.test.comparators[0].value == 0
         and any(_calls(statement, "ValueError") for statement in guard.body)
         and "division by zero" in _constants(guard)
         for guard in guards
     )
     divides = any(
-        isinstance(node.value, ast.BinOp) and isinstance(node.value.op, ast.Div)
+        isinstance(node.value, ast.BinOp)
+        and isinstance(node.value.op, ast.Div)
+        and isinstance(node.value.left, ast.Name)
+        and node.value.left.id == numerator
+        and isinstance(node.value.right, ast.Name)
+        and node.value.right.id == denominator
         for node in divide.body
         if isinstance(node, ast.Return)
+    )
+    tests = _test_methods(trees[1])
+    positive_test = any(
+        any(
+            _name(call.func) == "assertEqual"
+            and len(call.args) >= 2
+            and isinstance(call.args[0], ast.Call)
+            and _name(call.args[0].func) == "divide"
+            and tuple(_constants(argument) for argument in call.args[0].args) == ({6}, {3})
+            and _constants(call.args[1]) == {2}
+            for call in _calls(test, "assertEqual")
+        )
+        for test in tests
+    )
+    zero_test = any(
+        any(
+            _name(call.func) == "assertRaisesRegex"
+            and len(call.args) >= 2
+            and _name(call.args[0]) == "ValueError"
+            and any(
+                isinstance(value, str) and "division by zero" in value
+                for value in _constants(call.args[1])
+            )
+            for call in _calls(test, "assertRaisesRegex")
+        )
+        and any(
+            _name(call.func) == "divide"
+            and tuple(_constants(argument) for argument in call.args) == ({1}, {0})
+            for call in _calls(test, "divide")
+        )
+        for test in tests
     )
     return (
         zero_guard
         and divides
-        and bool(_calls(trees[1], "assertEqual"))
-        and bool(_calls(trees[1], "assertRaisesRegex"))
-        and {0, 1, 2, 3, 6}.issubset(_constants(trees[1]))
+        and positive_test
+        and zero_test
     )
 
 

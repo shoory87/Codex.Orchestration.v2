@@ -16,6 +16,7 @@ RUNNER = ROOT / "scripts" / "Invoke-PilotEvaluation.ps1"
 RUNNER_HELPERS = (
     ROOT / "scripts" / "PilotEvaluation.Common.ps1",
     ROOT / "scripts" / "PilotEvaluation.SafeIO.ps1",
+    ROOT / "scripts" / "PilotEvaluation.RunRoots.ps1",
     ROOT / "scripts" / "PilotEvaluation.RolloutIO.ps1",
     ROOT / "scripts" / "PilotEvaluation.RolloutValidation.ps1",
     ROOT / "scripts" / "PilotEvaluation.RouteValidation.ps1",
@@ -24,6 +25,8 @@ RUNNER_HELPERS = (
     ROOT / "scripts" / "PilotEvaluation.ProcessEvidence.ps1",
     ROOT / "scripts" / "PilotEvaluation.CommandEvidence.ps1",
     ROOT / "scripts" / "PilotEvaluation.CacheEvidence.ps1",
+    ROOT / "scripts" / "PilotEvaluation.Acceptance.ps1",
+    ROOT / "scripts" / "PilotEvaluation.Execution.ps1",
     ROOT / "scripts" / "pilot_static_cases.py",
     ROOT / "scripts" / "pilot_static_risk_cases.py",
     ROOT / "scripts" / "pilot_static_transfer_case.py",
@@ -84,7 +87,13 @@ class PilotEvaluationTestCase(unittest.TestCase):
         self.write_readme(BOUNDARIES)
         self.write_agent_configs()
         self.bin_dir = self.root / "bin"
+        # The trusted fixture executable must not live beneath either the
+        # temporary workspace or the controller's current directory.  Tests
+        # add an untrusted local `codex.cmd` separately to prove the
+        # controller does not dispatch through it.
+        self.bin_dir = self.root.parent / f"{self.root.name}-trusted-bin"
         self.bin_dir.mkdir()
+        self.addCleanup(shutil.rmtree, self.bin_dir, ignore_errors=True)
         self.bin_dir.joinpath("codex.cmd").write_text(
             f'@"{sys.executable}" "{STUB}" %*\n',
             encoding="utf-8",
@@ -174,6 +183,7 @@ class PilotEvaluationTestCase(unittest.TestCase):
         *arguments: str,
         environment: dict[str, str] | None = None,
         timeout: float | None = None,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         command = (
             "powershell",
@@ -199,10 +209,14 @@ class PilotEvaluationTestCase(unittest.TestCase):
             errors="replace",
             env=process_environment,
             timeout=timeout,
+            cwd=cwd,
         )
 
     def result_dir(self, run_id: str) -> Path:
         return self.root / "work" / "pilot-results" / run_id
+
+    def workspace_run_dir(self, run_id: str) -> Path:
+        return self.root / "work" / "pilot-workspaces" / run_id
 
     def read_rows(self, run_id: str) -> list[dict[str, str]]:
         with self.result_dir(run_id).joinpath("summary.csv").open(

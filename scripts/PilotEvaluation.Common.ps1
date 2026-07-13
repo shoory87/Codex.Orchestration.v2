@@ -92,27 +92,14 @@ class Cache:
     [System.IO.File]::WriteAllText((Join-Path $CasePath 'cache.py'), $Fixture, $Utf8NoBom)
 }
 
-function Initialize-RunDirectory {
-    param([string]$Identifier)
-    New-Item -ItemType Directory -Force -Path $ResultRoot | Out-Null
-    $ResultRootPath = (Resolve-Path -LiteralPath $ResultRoot).Path
-    $Candidate = [System.IO.Path]::GetFullPath((Join-Path $ResultRootPath $Identifier))
-    $RequiredPrefix = $ResultRootPath + [System.IO.Path]::DirectorySeparatorChar
-    if (-not $Candidate.StartsWith($RequiredPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Unsafe pilot result path: $Candidate"
-    }
-    if (Test-Path -LiteralPath $Candidate) {
-        Remove-Item -LiteralPath $Candidate -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $Candidate | Out-Null
-    return $Candidate
-}
-
 function New-IsolatedWorkspace {
-    param([string]$Destination)
+    param(
+        [Parameter(Mandatory = $true)][string]$Destination,
+        [Parameter(Mandatory = $true)][string]$OwnedRoot
+    )
 
     $DestinationPath = [System.IO.Path]::GetFullPath($Destination)
-    $OwnedPrefix = [System.IO.Path]::GetFullPath($RunDirectory) + [System.IO.Path]::DirectorySeparatorChar
+    $OwnedPrefix = [System.IO.Path]::GetFullPath($OwnedRoot) + [System.IO.Path]::DirectorySeparatorChar
     if (-not $DestinationPath.StartsWith($OwnedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "Unsafe isolated workspace path: $DestinationPath"
     }
@@ -130,6 +117,9 @@ function New-IsolatedWorkspace {
     & git -C $DestinationPath checkout --detach --quiet HEAD
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to detach isolated local clone at $DestinationPath."
+    }
+    if (-not (Test-PilotSafeExistingDirectory -Path $DestinationPath)) {
+        throw "Isolated workspace is unsafe after clone: $DestinationPath"
     }
 }
 
@@ -150,6 +140,12 @@ function Test-EventStream {
     $ParentThreadId = ''
     $EventCount = 0
     $LineNumber = 0
+    $ThreadStartedCount = 0
+    $TurnCompletedCount = 0
+    $ThreadStartedIndex = -1
+    $TurnCompletedIndex = -1
+    $LastEventType = ''
+    $TerminalThreadIds = [System.Collections.Generic.List[string]]::new()
     foreach ($Line in Get-Content -LiteralPath $EventsPath) {
         $LineNumber++
         if ([string]::IsNullOrWhiteSpace($Line)) {
@@ -158,8 +154,35 @@ function Test-EventStream {
         $EventCount++
         try {
             $Event = $Line | ConvertFrom-Json -ErrorAction Stop
-            if ($Event.type -eq 'thread.started' -and $Event.thread_id) {
-                $ParentThreadId = [string]$Event.thread_id
+            $EventType = [string]$Event.type
+            $LastEventType = $EventType
+            if ($EventType -eq 'thread.started') {
+                $ThreadStartedCount++
+                if ($ThreadStartedIndex -lt 0) {
+                    $ThreadStartedIndex = $EventCount
+                }
+                $CandidateThreadId = [string]$Event.thread_id
+                if ([string]::IsNullOrWhiteSpace($CandidateThreadId)) {
+                    $Valid = $false
+                    Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted a thread.started event without a thread ID.'
+                }
+                elseif ($ThreadStartedCount -eq 1) {
+                    $ParentThreadId = $CandidateThreadId
+                }
+            }
+            elseif ($EventType -eq 'turn.completed') {
+                $TurnCompletedCount++
+                if ($TurnCompletedIndex -lt 0) {
+                    $TurnCompletedIndex = $EventCount
+                }
+                $ThreadIdProperty = $Event.PSObject.Properties['thread_id']
+                if ($null -eq $ThreadIdProperty) {
+                    $Valid = $false
+                    Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed event must include a nonblank thread ID.'
+                }
+                else {
+                    $TerminalThreadIds.Add([string]$ThreadIdProperty.Value)
+                }
             }
         }
         catch {
@@ -170,6 +193,30 @@ function Test-EventStream {
     if ($EventCount -eq 0) {
         $Valid = $false
         Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex emitted no JSON events.'
+    }
+    if ($ThreadStartedCount -ne 1) {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex must emit exactly one thread.started event; observed $ThreadStartedCount."
+    }
+    if ([string]::IsNullOrWhiteSpace($ParentThreadId)) {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex did not emit a thread.started ID.'
+    }
+    if ($TurnCompletedCount -ne 1) {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value "Codex must emit exactly one terminal turn.completed event; observed $TurnCompletedCount."
+    }
+    elseif ($TurnCompletedIndex -le $ThreadStartedIndex -or $LastEventType -ne 'turn.completed') {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex terminal turn.completed event is not the final event after thread.started.'
+    }
+    elseif ($TerminalThreadIds.Count -ne 1 -or [string]::IsNullOrWhiteSpace($TerminalThreadIds[0])) {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed event must include exactly one nonblank thread ID.'
+    }
+    elseif ($TerminalThreadIds[0] -ne $ParentThreadId) {
+        $Valid = $false
+        Add-Content -Encoding UTF8 -LiteralPath $DiagnosticsPath -Value 'Codex turn.completed thread ID does not match thread.started.'
     }
     return [pscustomobject]@{
         valid = $Valid

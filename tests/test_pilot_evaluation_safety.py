@@ -154,8 +154,8 @@ class PilotEvaluationSafetyTests(PilotEvaluationTestCase):
         )
         self.git("add", "scripts")
         self.git("commit", "--quiet", "-m", "fixture snapshot decision barrier")
-        target = self.result_dir("snapshot-lease-writer").joinpath(
-            "baseline-03-small-implementation", "workspace", "work", "case-03", "greeting.py"
+        target = self.workspace_run_dir("snapshot-lease-writer").joinpath(
+            "baseline-03-small-implementation", "work", "case-03", "greeting.py"
         )
         writer_process = subprocess.Popen(
             (sys.executable, str(writer), str(target), str(barrier), str(status))

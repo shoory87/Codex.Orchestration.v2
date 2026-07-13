@@ -1,7 +1,7 @@
 # Independently validate wrapper-owned route and dispatch evidence.
 $script:PilotDispatchFields = @(
     'requested_role', 'agent_id', 'thread_id', 'model', 'reasoning_effort', 'sandbox',
-    'started_at', 'completed_at', 'completion', 'exit_code', 'source_rollout'
+    'started_at', 'completed_at', 'completion', 'exit_code', 'failure', 'source_rollout'
 )
 $script:PilotRoleTuples = @{
     'deep-reasoner' = @('gpt-5.6-sol', 'xhigh', 'read-only')
@@ -75,7 +75,6 @@ function Test-PilotDispatches {
     }
     if ($Dispatches.Count -ne $ActualRoute.Count) {
         $Errors.Add('dispatch count does not match actual_route')
-        return
     }
 
     $ThreadIds = @{}
@@ -88,7 +87,7 @@ function Test-PilotDispatches {
         }
         foreach ($Name in @(
             'requested_role', 'agent_id', 'thread_id', 'model', 'reasoning_effort', 'sandbox',
-            'started_at', 'completed_at', 'completion', 'source_rollout'
+            'started_at', 'completed_at', 'completion', 'failure', 'source_rollout'
         )) {
             if ($Dispatch.$Name -isnot [string]) {
                 $Errors.Add("dispatch $Index field $Name has the wrong type")
@@ -128,6 +127,9 @@ function Test-PilotDispatches {
         }
         if ($Dispatch.completion -cne 'task_complete' -or $Dispatch.exit_code -ne 0) {
             $Errors.Add("dispatch $Index did not complete successfully")
+        }
+        if ($Dispatch.failure -is [string] -and -not [string]::IsNullOrWhiteSpace($Dispatch.failure)) {
+            $Errors.Add("dispatch $Index reports a failure")
         }
         Test-PilotRolloutEvidence `
             -Dispatch $Dispatch `

@@ -132,6 +132,26 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
     def test_rejects_wrong_sandbox(self) -> None:
         self.assert_telemetry_failure("route-sandbox", {"PILOT_STUB_SANDBOX_OVERRIDE": "wrong-sandbox"})
 
+    def test_propagates_timestamp_failure_after_validating_failure_telemetry_field(self) -> None:
+        result = self.run_runner(
+            "-Mode",
+            "orchestrated",
+            "-Cases",
+            "3",
+            "-Gate",
+            "none",
+            "-RunId",
+            "failure-telemetry",
+            environment={"PILOT_STUB_TIMESTAMP_MODE": "invalid"},
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        row = self.read_rows("failure-telemetry")[0]
+        self.assertEqual(row["telemetry_validation_ok"], "False")
+        diagnostics = Path(row["diagnostics"]).read_text(encoding="utf-8-sig")
+        self.assertIn("timestamp", diagnostics.lower())
+        self.assertIn("Wrapper telemetry invalid: dispatch 0 reports a failure.", diagnostics)
+
     def test_empty_final_response_makes_runner_fail(self) -> None:
         result = self.run_runner(
             "-Mode",
@@ -171,6 +191,7 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
             (4, "case-04-events-reordered"),
             (4, "case-04-unrelated-tests"),
             (4, "case-04-path-echo-tests"),
+            (4, "case-04-reversed-divide"),
             (5, "case-05-test-count"),
             (6, "case-06-duplication"),
             (6, "case-06-events-omitted"),
@@ -219,6 +240,19 @@ class PilotEvaluationRouteTests(PilotEvaluationTestCase):
                 self.assertEqual(row["final_validation_ok"], "True")
                 self.assertEqual(row["telemetry_validation_ok"], "True")
                 self.assertEqual(row["case_validation_ok"], "False")
+
+    def test_case_four_rejects_reversed_division_with_passing_unrelated_event_claims(self) -> None:
+        result = self.run_runner(
+            "-Mode", "baseline", "-Cases", "4", "-RunId", "case-four-reversed",
+            environment={"PILOT_STUB_SEMANTIC_FAULT": "case-04-reversed-divide"},
+        )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        row = self.read_rows("case-four-reversed")[0]
+        self.assertEqual(row["event_validation_ok"], "True")
+        self.assertEqual(row["final_validation_ok"], "True")
+        self.assertEqual(row["telemetry_validation_ok"], "True")
+        self.assertEqual(row["case_validation_ok"], "False")
 
     def test_requires_green_process_evidence_for_every_implementation_case(self) -> None:
         faults = tuple(

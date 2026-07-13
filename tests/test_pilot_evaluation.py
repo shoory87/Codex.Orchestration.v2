@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -8,6 +10,72 @@ from tests.pilot_evaluation_test_support import BOUNDARIES, ROOT, PilotEvaluatio
 
 
 class PilotEvaluationTests(PilotEvaluationTestCase):
+    def test_baseline_uses_external_trusted_executable_when_path_and_cwd_have_a_local_shadow(self) -> None:
+        local_bin = self.root / "bin"
+        local_bin.mkdir()
+        marker = self.root / "untrusted-baseline-codex-ran.txt"
+        local_bin.joinpath("codex.cmd").write_text(
+            "@echo off\r\n"
+            f'echo untrusted>"{marker}"\r\n'
+            "exit /b 99\r\n",
+            encoding="utf-8",
+        )
+        self.git("add", "-f", "bin/codex.cmd")
+        self.git("commit", "--quiet", "-m", "fixture local codex shadow")
+        path = os.pathsep.join((str(local_bin), str(self.bin_dir), os.environ["PATH"]))
+
+        result = self.run_runner(
+            "-Mode", "baseline", "-Cases", "1", "-RunId", "trusted-baseline",
+            environment={"PATH": path},
+            cwd=self.root,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_baseline_uses_external_trusted_executable_when_controller_cwd_has_a_local_shadow(self) -> None:
+        controller_cwd = self.root.parent / f"{self.root.name}-pilot-controller-cwd"
+        local_bin = controller_cwd / "bin"
+        local_bin.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, controller_cwd, ignore_errors=True)
+        marker = controller_cwd / "untrusted-baseline-codex-ran.txt"
+        local_bin.joinpath("codex.cmd").write_text(
+            "@echo off\r\n"
+            f'echo untrusted>"{marker}"\r\n'
+            "exit /b 99\r\n",
+            encoding="utf-8",
+        )
+        path = os.pathsep.join((str(local_bin), str(self.bin_dir), os.environ["PATH"]))
+
+        result = self.run_runner(
+            "-Mode", "baseline", "-Cases", "1", "-RunId", "trusted-baseline-controller-cwd",
+            environment={"PATH": path},
+            cwd=controller_cwd,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_baseline_rejects_duplicate_missing_and_mismatched_terminal_event_evidence(self) -> None:
+        cases = (
+            ("duplicate", {"PILOT_STUB_DUPLICATE_THREAD_STARTED": "1"}),
+            ("missing", {"PILOT_STUB_OMIT_TURN_COMPLETED": "1"}),
+            ("duplicate-terminal", {"PILOT_STUB_DUPLICATE_TURN_COMPLETED": "1"}),
+            ("nonterminal", {"PILOT_STUB_EVENT_AFTER_TURN_COMPLETED": "1"}),
+            ("mismatched", {"PILOT_STUB_COMPLETED_THREAD_ID": "wrong-thread"}),
+            ("missing-terminal-id", {"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"}),
+        )
+        for name, environment in cases:
+            with self.subTest(name=name):
+                run_id = f"event-{name}"
+                result = self.run_runner(
+                    "-Mode", "baseline", "-Cases", "1", "-RunId", run_id,
+                    environment=environment,
+                )
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(self.read_rows(run_id)[0]["event_validation_ok"], "False")
+
     def test_case_one_contract_tracks_readme_fixture_and_prompt(self) -> None:
         readme = ROOT.joinpath("README.md").read_text(encoding="utf-8")
         pilot_boundaries = readme.split("## Pilot boundaries\n", maxsplit=1)[1]
@@ -235,16 +303,6 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.read_rows("child-failure")[0]["exit_code"], "2")
-
-    def test_removes_stale_run_artifacts(self) -> None:
-        stale = self.result_dir("stale") / "old"
-        stale.mkdir(parents=True)
-        stale.joinpath("marker.txt").write_text("stale", encoding="utf-8")
-
-        result = self.run_runner("-Mode", "baseline", "-Cases", "1", "-RunId", "stale")
-
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(stale.exists())
 
     def test_each_mode_receives_a_pristine_isolated_workspace(self) -> None:
         result = self.run_runner("-Mode", "all", "-Cases", "3", "-RunId", "isolation")

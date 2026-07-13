@@ -61,7 +61,7 @@ def write_case_workspace(prompt: str, workspace: Path) -> None:
             case / "calculator.py",
             "def divide(a: float, b: float) -> float:\n"
             "    if b == 0:\n        raise ValueError('division by zero')\n"
-            "    return a / b\n",
+            f"    return {'a / b' if fault != 'case-04-reversed-divide' else 'b / a'}\n",
         )
         _write(
             case / "test_calculator.py",
