@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import re
 import tomllib
 import unittest
 from pathlib import Path
@@ -13,27 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositoryContractTests(unittest.TestCase):
-    def test_ci_workflow_has_portable_windows_and_opt_in_live_boundaries(self) -> None:
-        # Given: a workflow encoded as JSON-compatible YAML for stdlib parsing.
-        try:
-            workflow = json.loads(
-                ROOT.joinpath(".github", "workflows", "test.yml").read_text(encoding="utf-8")
-            )
-        except json.JSONDecodeError as exc:
-            self.fail(f"workflow must be JSON-compatible YAML: {exc}")
+    def test_ci_workflow_excludes_credentialed_live_install_and_pins_actions(self) -> None:
+        # Given: the checked-in GitHub Actions workflow.
+        workflow = ROOT.joinpath(".github", "workflows", "test.yml").read_text(encoding="utf-8")
 
-        # When: job contracts are inspected as structured data.
-        jobs = workflow["jobs"]
-        portable = jobs["portable"]
-        windows = jobs["windows-repository"]
-        live = jobs["live-codex"]
-
-        # Then: portable coverage is a three-OS exact module command, while platform/live work is isolated.
-        self.assertEqual(
-            portable["strategy"]["matrix"]["os"],
-            ["windows-latest", "macos-latest", "ubuntu-latest"],
-        )
-        portable_command = portable["steps"][-1]["run"]
+        # When: the portable, Windows, and supply-chain boundaries are inspected.
+        portable_command = "python -m unittest tests.test_plugin_package tests.test_plugin_role_config tests.test_orchestrated_contracts tests.test_orchestrated_state_machine tests.test_plugin_role_session tests.test_plugin_runtime_cli -v"
         for module in (
             "tests.test_plugin_package",
             "tests.test_plugin_role_config",
@@ -43,49 +28,32 @@ class RepositoryContractTests(unittest.TestCase):
             "tests.test_plugin_runtime_cli",
         ):
             self.assertIn(module, portable_command)
-        windows_commands = "\n".join(step.get("run", "") for step in windows["steps"])
-        self.assertIn("unittest discover", windows_commands)
-        self.assertIn("validate_orchestration.py --scope all", windows_commands)
-        self.assertIn("workflow_dispatch", live["if"])
-        self.assertIn("run_live_codex", live["if"])
-        self.assertNotIn("pull_request", live["if"])
-        self.assertEqual(live["env"]["CODEX_LIVE_ACCEPTANCE"], "true")
-
-    def test_live_codex_secret_is_scoped_only_to_the_live_smoke_step(self) -> None:
-        # Given: the JSON-compatible YAML workflow contract.
-        workflow = json.loads(
-            ROOT.joinpath(".github", "workflows", "test.yml").read_text(encoding="utf-8")
+        self.assertIn(portable_command, workflow)
+        self.assertRegex(
+            workflow,
+            r"windows-latest[^\n]*macos-latest[^\n]*ubuntu-latest",
         )
+        self.assertIn("python -m unittest discover -s tests -v", workflow)
+        self.assertIn("python scripts/validate_orchestration.py --scope all", workflow)
+        self.assertNotIn("workflow_dispatch", workflow)
+        self.assertNotIn("live-codex", workflow)
+        self.assertNotIn("OPENAI_API_KEY", workflow)
+        self.assertNotIn("npm install", workflow)
+        self.assertNotIn("@openai/codex", workflow)
+        self.assertNotIn("actions/setup-node", workflow)
 
-        # When: the opt-in live Codex job's environment boundaries are inspected.
-        live = workflow["jobs"]["live-codex"]
-        steps_by_name = {step.get("name"): step for step in live["steps"]}
-        install = steps_by_name["Install Codex"]
-        smoke = steps_by_name["Read-only live smoke"]
-        steps_receiving_key = [
-            step["name"]
-            for step in live["steps"]
-            if "OPENAI_API_KEY" in step.get("env", {})
-        ]
-
-        # Then: package installation cannot inherit the key, while the smoke safely skips if absent.
-        self.assertNotIn("OPENAI_API_KEY", live["env"])
-        for job in workflow["jobs"].values():
-            self.assertNotIn("secrets.", job.get("if", ""))
-            for step in job["steps"]:
-                self.assertNotIn("secrets.", step.get("if", ""))
-        self.assertNotIn("OPENAI_API_KEY", install.get("env", {}))
-        self.assertEqual(steps_receiving_key, ["Read-only live smoke"])
+        action_references = re.findall(
+            r"(?m)^\s*- uses: ([^@\s]+)@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$",
+            workflow,
+        )
         self.assertEqual(
-            smoke["env"]["OPENAI_API_KEY"], "${{ secrets.OPENAI_API_KEY }}"
-        )
-        self.assertEqual(smoke["shell"], "pwsh")
-        self.assertIn("if (-not $env:OPENAI_API_KEY)", smoke["run"])
-        self.assertIn("Live Codex smoke skipped: credentials unavailable.", smoke["run"])
-        self.assertIn("exit 0", smoke["run"])
-        self.assertLess(
-            smoke["run"].index("if (-not $env:OPENAI_API_KEY)"),
-            smoke["run"].index("run_orchestration.py"),
+            action_references,
+            [
+                ("actions/checkout", "11bd71901bbe5b1630ceea73d27597364c9af683", "v4.2.2"),
+                ("actions/setup-python", "a26af69be951a213d495a4c3e4e4022e16d87065", "v5.6.0"),
+                ("actions/checkout", "11bd71901bbe5b1630ceea73d27597364c9af683", "v4.2.2"),
+                ("actions/setup-python", "a26af69be951a213d495a4c3e4e4022e16d87065", "v5.6.0"),
+            ],
         )
 
     def test_agent_contract(self) -> None:
