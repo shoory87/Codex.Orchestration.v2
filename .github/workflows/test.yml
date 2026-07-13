@@ -46,16 +46,14 @@
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 10,
       "env": {
-        "CODEX_LIVE_ACCEPTANCE": "true",
-        "OPENAI_API_KEY": "${{ secrets.OPENAI_API_KEY }}"
+        "CODEX_LIVE_ACCEPTANCE": "true"
       },
       "steps": [
         {"uses": "actions/checkout@v4"},
         {"uses": "actions/setup-python@v5", "with": {"python-version": "3.11"}},
         {"uses": "actions/setup-node@v4", "with": {"node-version": "22"}},
-        {"name": "Require explicit credentials", "shell": "bash", "run": "test \"$CODEX_LIVE_ACCEPTANCE\" = true && test -n \"$OPENAI_API_KEY\""},
         {"name": "Install Codex", "run": "npm install --global @openai/codex"},
-        {"name": "Read-only live smoke", "run": "python plugins/codex-orchestration-v2/skills/codex-orchestrator-v2/scripts/run_orchestration.py --workspace . --route runner --task \"Inspect the plugin manifest and report its name only.\" --output-directory \"${{ runner.temp }}/codex-live-smoke\""}
+        {"name": "Read-only live smoke", "shell": "pwsh", "env": {"OPENAI_API_KEY": "${{ secrets.OPENAI_API_KEY }}"}, "run": "if (-not $env:OPENAI_API_KEY) {\n  Write-Output 'Live Codex smoke skipped: credentials unavailable.'\n  exit 0\n}\npython plugins/codex-orchestration-v2/skills/codex-orchestrator-v2/scripts/run_orchestration.py --workspace . --route runner --task \"Inspect the plugin manifest and report its name only.\" --output-directory \"${{ runner.temp }}/codex-live-smoke\""}
       ]
     }
   }

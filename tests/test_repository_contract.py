@@ -50,6 +50,44 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("run_live_codex", live["if"])
         self.assertNotIn("pull_request", live["if"])
         self.assertEqual(live["env"]["CODEX_LIVE_ACCEPTANCE"], "true")
+
+    def test_live_codex_secret_is_scoped_only_to_the_live_smoke_step(self) -> None:
+        # Given: the JSON-compatible YAML workflow contract.
+        workflow = json.loads(
+            ROOT.joinpath(".github", "workflows", "test.yml").read_text(encoding="utf-8")
+        )
+
+        # When: the opt-in live Codex job's environment boundaries are inspected.
+        live = workflow["jobs"]["live-codex"]
+        steps_by_name = {step.get("name"): step for step in live["steps"]}
+        install = steps_by_name["Install Codex"]
+        smoke = steps_by_name["Read-only live smoke"]
+        steps_receiving_key = [
+            step["name"]
+            for step in live["steps"]
+            if "OPENAI_API_KEY" in step.get("env", {})
+        ]
+
+        # Then: package installation cannot inherit the key, while the smoke safely skips if absent.
+        self.assertNotIn("OPENAI_API_KEY", live["env"])
+        for job in workflow["jobs"].values():
+            self.assertNotIn("secrets.", job.get("if", ""))
+            for step in job["steps"]:
+                self.assertNotIn("secrets.", step.get("if", ""))
+        self.assertNotIn("OPENAI_API_KEY", install.get("env", {}))
+        self.assertEqual(steps_receiving_key, ["Read-only live smoke"])
+        self.assertEqual(
+            smoke["env"]["OPENAI_API_KEY"], "${{ secrets.OPENAI_API_KEY }}"
+        )
+        self.assertEqual(smoke["shell"], "pwsh")
+        self.assertIn("if (-not $env:OPENAI_API_KEY)", smoke["run"])
+        self.assertIn("Live Codex smoke skipped: credentials unavailable.", smoke["run"])
+        self.assertIn("exit 0", smoke["run"])
+        self.assertLess(
+            smoke["run"].index("if (-not $env:OPENAI_API_KEY)"),
+            smoke["run"].index("run_orchestration.py"),
+        )
+
     def test_agent_contract(self) -> None:
         self.assertEqual(validate_agents(ROOT), [])
 
