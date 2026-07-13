@@ -38,10 +38,11 @@ class RolloutEvidence:
 
 
 def parse_event_stream(stdout: str) -> EventEvidence:
-    """Require one started thread followed by one matching final terminal event."""
+    """Require one started thread followed by one final terminal event."""
     events: list[dict[str, object]] = []
     started_ids: list[str] = []
-    completed_ids: list[str] = []
+    completed_count = 0
+    completed_thread_id: str | None = None
     started_index = -1
     completed_index = -1
     for number, line in enumerate(stdout.splitlines(), start=1):
@@ -62,10 +63,12 @@ def parse_event_stream(stdout: str) -> EventEvidence:
             if started_index < 0:
                 started_index = len(events)
         elif event_type == "turn.completed":
-            thread_id = raw.get("thread_id")
-            if not isinstance(thread_id, str) or not thread_id.strip():
-                raise RuntimeContractError("turn.completed event has no usable thread ID.")
-            completed_ids.append(thread_id)
+            if "thread_id" in raw:
+                thread_id = raw["thread_id"]
+                if not isinstance(thread_id, str) or not thread_id.strip():
+                    raise RuntimeContractError("turn.completed event has no usable thread ID.")
+                completed_thread_id = thread_id
+            completed_count += 1
             if completed_index < 0:
                 completed_index = len(events)
         events.append(raw)
@@ -73,11 +76,11 @@ def parse_event_stream(stdout: str) -> EventEvidence:
         raise RuntimeContractError("Codex emitted no JSON events.")
     if len(started_ids) != 1:
         raise RuntimeContractError("Codex must emit exactly one thread.started ID.")
-    if len(completed_ids) != 1:
+    if completed_count != 1:
         raise RuntimeContractError("Codex must emit exactly one terminal turn.completed event.")
     if completed_index <= started_index or completed_index != len(events) - 1:
         raise RuntimeContractError("turn.completed must be the final event after thread.started.")
-    if completed_ids[0] != started_ids[0]:
+    if completed_thread_id is not None and completed_thread_id != started_ids[0]:
         raise RuntimeContractError("turn.completed thread ID does not match thread.started.")
     return EventEvidence(events=tuple(events), thread_id=started_ids[0])
 
@@ -103,11 +106,11 @@ def _matching_rollout(
 ) -> RolloutEvidence | None:
     """Parse one unambiguous, thread-bound persisted rollout evidence file."""
     meta_records = [record for record in records if record["type"] == "session_meta"]
-    matching_meta = [
-        record
-        for record in meta_records
-        if _payload(record, "session metadata").get("id") == thread_id
-    ]
+    matching_meta: list[dict[str, object]] = []
+    for record in meta_records:
+        payload = record.get("payload")
+        if type(payload) is dict and payload.get("id") == thread_id:
+            matching_meta.append(record)
     if not matching_meta:
         return None
     if len(meta_records) != 1 or len(matching_meta) != 1:
@@ -171,10 +174,27 @@ def find_fresh_rollout(
     workspace: Path,
 ) -> RolloutEvidence:
     """Find exactly one fresh persisted rollout tied to the stdout thread ID."""
-    fresh_paths = sorted(session_jsonl_files(session_root, workspace) - before)
+    fresh_paths = sorted(
+        session_jsonl_files(
+            session_root,
+            workspace,
+            tolerate_unreadable_files=True,
+        )
+        - before
+    )
     matches: list[RolloutEvidence] = []
     for path in fresh_paths:
-        matched = _matching_rollout(path, read_rollout_records(path, session_root), thread_id, workspace)
+        try:
+            records = read_rollout_records(path, session_root)
+        except RuntimeContractError:
+            if thread_id in path.name:
+                raise
+            continue
+        matched = _matching_rollout(path, records, thread_id, workspace)
+        if matched is None and thread_id in path.name:
+            raise RuntimeContractError(
+                "Fresh rollout named for the dispatch thread lacks matching session metadata."
+            )
         if matched is not None:
             matches.append(matched)
     if len(matches) != 1:

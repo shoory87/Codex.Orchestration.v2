@@ -80,8 +80,13 @@ def _safe_session_file(path: Path, session_root: Path) -> Path:
     return candidate
 
 
-def session_jsonl_files(session_root: Path, workspace: Path) -> frozenset[Path]:
-    """List safe persisted rollout candidates without following links or reparse points."""
+def session_jsonl_files(
+    session_root: Path,
+    workspace: Path,
+    *,
+    tolerate_unreadable_files: bool = False,
+) -> frozenset[Path]:
+    """List rollout candidates, normally requiring each entry to be safe first."""
     if not entry_exists(session_root):
         raise RuntimeContractError(f"Codex session root directory is missing: {session_root}")
     root = safe_external_session_root(workspace, session_root)
@@ -93,7 +98,12 @@ def session_jsonl_files(session_root: Path, workspace: Path) -> frozenset[Path]:
         for name in file_names:
             candidate = current_path / name
             if candidate.suffix == ".jsonl":
-                candidates.add(_safe_session_file(candidate, root))
+                try:
+                    candidates.add(_safe_session_file(candidate, root))
+                except RuntimeContractError:
+                    if not tolerate_unreadable_files:
+                        raise
+                    candidates.add(candidate)
     return frozenset(candidates)
 
 

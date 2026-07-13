@@ -620,7 +620,6 @@ else:
             ("duplicate-terminal", {"PLUGIN_STUB_DUPLICATE_TURN_COMPLETED": "1"}, "exactly one"),
             ("nonterminal", {"PLUGIN_STUB_EVENT_AFTER_TURN_COMPLETED": "1"}, "final"),
             ("terminal-mismatch", {"PLUGIN_STUB_COMPLETED_THREAD_ID": "wrong-thread"}, "thread"),
-            ("terminal-missing-id", {"PLUGIN_STUB_OMIT_COMPLETED_THREAD_ID": "1"}, "thread"),
         )
         for name, environment, expected in failures:
             with self.subTest(name=name):
