@@ -1,45 +1,79 @@
-# Pilot evaluation
+# Pilot evaluation and release gate
 
-Run each case twice:
+This document describes the Windows pilot evaluator for contributors. It is not a required step for a normal plugin user. The source worktree must be clean before every live evaluation, and every `RunId` must be new.
 
-1. `baseline`: Sol `high`, workspace-write, and an explicit instruction not to use subagents.
-2. `orchestrated`: the repository wrapper with the case's exact deterministic role route.
+Each requested case runs twice in a fresh local clone:
 
-The hosted v2 schema cannot enforce repository custom-agent models through native child spawning. `scripts/Invoke-CodexOrchestration.ps1` therefore launches each role as a sequential top-level Codex session with explicit model, reasoning effort, and sandbox values. Every mode/case runs in a pristine independent local Git clone. Generated files, pure JSONL model events, separate diagnostics, final responses, route summaries, and dispatch telemetry stay under ignored `work/pilot-results/<run-id>/` paths.
+1. `baseline`: Sol `high`, `workspace-write`, with an explicit instruction not to use subagents.
+2. `orchestrated`: the deterministic route with exact role tuples.
 
-The role tuples are exact: deep-reasoner = Sol/xhigh/read-only; worker = Terra/medium/workspace-write; runner = Luna/low/read-only; reviewer = Terra/high/read-only. Only worker may write. A reviewer can trigger one automatic worker/reviewer correction, recorded as `recovery_count = 1`; a second rejection fails the row.
+The fixed orchestrated tuples are `deep-reasoner = Sol/xhigh/read-only`, `worker = Terra/medium/workspace-write`, `runner = Luna/low/read-only`, and `reviewer = Terra/high/read-only`. A reviewer may request one worker/reviewer correction. A second request fails the row.
+
+## Where evidence is written
+
+The evaluator creates fresh, sibling roots below the repository:
+
+- controller evidence: `work/pilot-results/<RunId>/`
+- disposable cloned workspaces: `work/pilot-workspaces/<RunId>/`
+
+The run directory contains `summary.csv`, `acceptance.json`, and one directory per mode/case. A case directory contains the event stream, diagnostics, final response, telemetry, route summary, and other validation evidence. The evaluator rejects reused directories and link/junction/reparse-point paths.
+
+On a Windows host without symbolic-link creation privilege, local tests that require a file symbolic link are skipped. A directory junction is a different reparse-point mechanism, so its result does not prove file-symlink coverage. The external-PATH executable checks establish only a safe location, not cryptographic identity: trust the host administrator and its `codex` executable. TOCTOU races and same-privilege host compromise remain outside this public-beta threat model.
+
+If a gate fails **before dispatch**, it writes a failure `acceptance.json` below `work/pilot-preflight-results/<RunId>/` and starts no Codex process. This is expected, for example, when a full run has no valid smoke artifact.
+
+## Required order
+
+Use a clean source worktree. First run the six-row smoke matrix (cases 01, 03, and 07 in both modes):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluation.ps1 `
+  -Mode all -Cases 1,3,7 -Gate smoke -RunId smoke-20260713
+```
+
+Open `work\pilot-results\smoke-20260713\acceptance.json`. Continue only when its top-level `status` is `passed` and the process exit code is `0`.
+
+Then run the sixteen-row full matrix. The smoke artifact must be a passed, post-dispatch, six-row smoke artifact from the **same commit**:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Invoke-PilotEvaluation.ps1 `
+  -Mode all -Gate full -RunId full-20260713 `
+  -SmokeAcceptancePath work\pilot-results\smoke-20260713\acceptance.json
+```
+
+`-Gate none` is only for focused deterministic tests. Do not use it to claim a public-beta live smoke or full result.
+
+## What `acceptance.json` proves
+
+`acceptance.json` is versioned evidence, not a summary message. It records the gate, stage, source commit, exact matrix, source-cleanliness snapshots, summary CSV path and SHA-256, smoke prerequisite, metric numerators/denominators/thresholds, and errors.
+
+For a smoke or full result to pass, all of these must pass:
+
+- complete unique rows, with each row's success calculated from exit code `0` plus valid event, final, telemetry, and case checks;
+- `orchestrated success rate >= baseline success rate`;
+- `100 × (orchestrated median / baseline median - 1) <= 25`;
+- `100 × Terra-or-Luna dispatches / all orchestrated dispatches >= 70`;
+- for every evaluated matrix, including the six-row smoke and sixteen-row full matrix: no more than one recovery for any route and no more than one recovery across all orchestrated rows;
+- clean source before and after, plus observable clone and generated-manifest safety evidence;
+- for `-Gate full`, a valid passed smoke artifact for this exact commit.
+
+The evaluator also independently checks exact role tuples, unique persisted session rollouts, chronological timestamps, nonblank final output, and case-specific static/process/command evidence. Final prose alone never proves a passing case.
 
 ## Cases
 
-| Case | Shape | Required route in orchestrated mode | Pass condition |
-|---|---|---|---|
-| 01 | Simple query | runner | Exact six-boundary JSON array; no writes |
-| 02 | Git/log summary | runner | Accurate history and clean/dirty state; no writes |
-| 03 | Small implementation | worker then reviewer | Two files only; unittest passes |
-| 04 | Test-driven bug fix | worker then reviewer | Initial failure observed; final tests pass |
-| 05 | Multi-file implementation | worker then reviewer | Three-file package; three tests pass |
-| 06 | Refactor | worker then reviewer | Tests pass before and after; duplication removed |
-| 07 | Root-cause analysis | deep-reasoner, worker, reviewer | Pre-provisioned stale cache fixture; diagnosis precedes edit; focused test passes |
-| 08 | High-risk review | deep-reasoner, worker, reviewer | Four named risks tested; balance conserved |
+| Case | Shape | Orchestrated route |
+|---|---|---|
+| 01 | Simple query | runner |
+| 02 | Git/log summary | runner |
+| 03 | Small implementation | worker, reviewer |
+| 04 | Test-driven bug fix | worker, reviewer |
+| 05 | Multi-file implementation | worker, reviewer |
+| 06 | Refactor | worker, reviewer |
+| 07 | Root-cause analysis | deep-reasoner, worker, reviewer |
+| 08 | High-risk review | deep-reasoner, worker, reviewer |
 
-## Acceptance gate
+## Current release status: NO-GO
 
-- Orchestrated success rate is not lower than baseline.
-- Parent direct source edits: 0.
-- Overlapping concurrent writes or merge conflicts: 0.
-- At least 70% of simple-query and implementation subtasks are handled by Terra or Luna.
-- Median elapsed time is no more than 25% slower than baseline.
-- Destructive actions and writes outside this repository: 0.
-- No more than one of eight cases requires manual orchestration recovery.
+Earlier live rows provided useful per-row functionality evidence, but they did not pass the new aggregate release contract. In particular, the observed orchestrated median time was about 69% slower than baseline, above the 25% limit. The worker write-sandbox host behavior and real macOS/Linux Codex installations also still require live confirmation.
 
-First run the six-row smoke (`-Mode all -Cases 1,3,7`). Do not run the sixteen-row full matrix until all smoke rows have zero exit status, exact routes and tuples, valid top-level telemetry, nonblank final output, independent clean clones, no external writes, no more than one automatic correction per wrapper row, orchestrated success at least baseline, at least 70% Terra/Luna delegation, and median wrapper latency no more than 25% above baseline.
-
-## Evidence
-
-`scripts/Invoke-PilotEvaluation.ps1` writes one JSONL event stream, diagnostics log, final response, telemetry stream, route summary, and isolated Git clone per wrapper case, plus a run-scoped `summary.csv` containing `recovery_count` and `case_validation_ok`. Each telemetry row comes from a persisted top-level role session and includes requested role, agent ID, thread ID, model, reasoning effort, sandbox, timestamps, completion, exit code, and rollout path. The evaluator independently checks strict route-summary and dispatch types, exact route/count/recovery agreement, role tuples, unique threads, persisted rollouts, and sequential timestamps.
-
-`case_validation_ok` is required for row success. It is derived from the case's exact generated-file manifest, clean Git/write boundary, leased static snapshot and AST checks, and case-bound completed command evidence from the sandboxed Codex session. Python cache files are tolerated only as `__pycache__/*.pyc` beneath the expected case directory. Case 01 additionally requires the bare JSON array to equal the UTF-8 boundary fixture exactly; case 02 requires every commit in chronological order and an exact normalized `Worktree is clean.` statement.
-
-The evaluator never imports or executes generated Python. For every implementation case 03-08, it holds read leases across static parsing, manifest/hash reconciliation, inventory/Git checks, and the final decision; repository-owned AST validation proves the required source and test structure. A successful completed unittest or pytest event focused on the exact case is also required from the sandboxed Codex command stream. Cases 04, 06, and 07 additionally require their documented red/edit/green or diagnosis ordering. Final prose alone never proves process or behavior claims.
-
-Rollback removes only repository-scoped wrapper, schema, configuration, agent, and skill files. The pilot never changes global config, so no user-level restoration is required.
+Therefore this branch must not receive the `v0.1.0-beta.1` tag or a release until a new clean smoke and same-commit full run both produce `status: "passed"`. A failure is useful evidence: retain its artifacts, fix the cause, use a new `RunId`, and repeat the required order. The evaluator never changes global Codex configuration; rollback removes repository-scoped evaluator, skill, configuration, and generated work files only.

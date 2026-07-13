@@ -11,9 +11,9 @@ Codex Orchestration은 한 명의 Codex가 모든 일을 처리하는 대신, �
 - 프로젝트 구조, 오류 원인, Git 상태를 파일 수정 없이 조사하기
 - 작은 기능이나 문서를 수정하고 테스트하기
 - 수정한 결과를 별도 검토 역할로 다시 확인하기
-- 프로젝트별로 역할의 모델·추론 수준·권한을 바꾸기
+- 프로젝트별로 역할의 모델과 추론 수준을 바꾸기
 
-`worker`만 파일을 수정할 수 있습니다. 나머지 역할은 기본적으로 읽기 전용입니다.
+권한은 사용자가 바꾸는 항목이 아닙니다. 컨트롤러가 항상 `worker`에만 `workspace-write`를 주고, `deep-reasoner`, `runner`, `reviewer`에는 항상 `read-only`를 줍니다.
 
 ## 시작 전에 준비할 것
 
@@ -27,13 +27,15 @@ Codex Orchestration은 한 명의 Codex가 모든 일을 처리하는 대신, �
 
 ## 설치: 처음 한 번만 하면 됩니다
 
-PowerShell을 열고 아래 명령을 실행합니다.
+이 하드닝 작업은 아직 설치용 태그가 만들어지지 않았습니다. 따라서 **`--ref main`이나 이 작업 브랜치를 설치 대상으로 사용하지 마세요.** 라이브 스모크와 전체 평가가 모두 통과한 같은 배포에서만 불변 태그 `v0.1.0-beta.1`를 만들 예정입니다.
+
+태그가 공개된 뒤에만 아래 명령을 사용합니다.
 
 ```powershell
-codex plugin marketplace add shoory87/Codex.Orchestration --ref main
+codex plugin marketplace add shoory87/Codex.Orchestration --ref v0.1.0-beta.1
 ```
 
-이 명령은 GitHub의 플러그인 목록을 Codex에 추가합니다. 현재 `main` 브랜치를 사용하므로 공개 베타의 최신 변경도 받게 됩니다.
+태그가 아직 없으면 명령은 실패하는 것이 정상입니다. 그때는 설치를 기다리거나, 이 저장소를 복제해 기여자용 검증 절차를 사용하세요. 태그는 같은 코드가 바뀌지 않도록 고정하므로, `main`을 설치할 때처럼 나중에 다른 코드가 조용히 받아지는 일을 피합니다.
 
 그다음 Codex를 엽니다.
 
@@ -78,6 +80,8 @@ validation: git diff -- README.md
 - `worker`: 지정한 범위에서 파일을 수정하고 검증을 실행합니다.
 - `reviewer`: 수정 결과와 검증 근거를 독립적으로 확인합니다. 파일을 수정하지 않습니다.
 
+`allowed files`는 worker에게 주는 **작업 지시와 검토 기준**입니다. 현재 v0.1 공개 베타에서는 운영체제가 파일 하나하나를 막는 권한 기능이 아닙니다. worker는 대상 workspace 전체에 쓸 수 있으므로, 완료 후 `git diff`로 실제 변경 파일을 반드시 확인하세요.
+
 작업이 끝나면 반드시 아래를 직접 확인하세요.
 
 ```powershell
@@ -115,12 +119,10 @@ validation: 관련 테스트 전체 실행
 [roles.worker]
 model = "gpt-5.6-terra"
 reasoning_effort = "medium"
-sandbox = "workspace-write"
 
 [roles.reviewer]
 model = "gpt-5.6-terra"
 reasoning_effort = "high"
-sandbox = "read-only"
 ```
 
 각 역할의 기본값은 다음과 같습니다.
@@ -135,7 +137,7 @@ sandbox = "read-only"
 중요한 규칙은 두 가지입니다.
 
 - 사용할 수 없는 모델로 자동 변경하지 않습니다. 모델 이름은 본인 계정에서 사용할 수 있는 값으로 입력하세요.
-- `worker` 이외 역할에 쓰기 권한을 주는 설정은 거부됩니다.
+- `sandbox` 항목을 포함한 권한 변경은 모두 거부됩니다. 모델과 `reasoning_effort`만 바꿀 수 있습니다.
 
 이 설정 파일은 현재 프로젝트에만 적용됩니다. 플러그인은 사용자의 전역 Codex 설정을 바꾸지 않습니다.
 
@@ -162,7 +164,7 @@ python -m unittest discover -s tests -v
 python scripts\validate_orchestration.py --scope all
 ```
 
-라이브 파일럿 평가 방법은 [파일럿 평가 문서](docs/pilot-evaluation.md)를 참고하세요.
+라이브 파일럿 평가 방법과 `acceptance.json` 판정은 [파일럿 평가 문서](docs/pilot-evaluation.md)를 참고하세요.
 
 ## 자주 생기는 문제
 
@@ -176,12 +178,12 @@ python scripts\validate_orchestration.py --scope all
 
 ## 현재 상태와 한계
 
-- Windows 라이브 파일럿 16개 행은 모두 통과했습니다.
-- GitHub Actions에서 Windows 전체 테스트와 macOS·Linux 패키지 검사는 통과했습니다.
-- 다만 여러 역할을 순서대로 실행하는 구조라, 전체 오케스트레이션 속도는 아직 문서의 목표보다 느립니다.
-- macOS와 Linux에서 실제 Codex 설치 후 실행하는 수동 검증은 아직 남아 있습니다.
+- 이 버전은 **공개 베타 하드닝 후보**입니다. 불변 설치 태그는 아직 만들지 않았습니다.
+- 과거 라이브 행에서 개별 역할·이벤트 검사는 통과한 기록이 있어도, 전체 합격은 새 `acceptance.json`의 성공률·위임·속도·복구·안전 지표가 모두 `passed`일 때만 인정합니다.
+- 기존 라이브 비교에서는 오케스트레이션 중앙값이 기준보다 약 69% 느려 25% 한도를 넘었습니다. 따라서 현재는 태그·릴리스 **NO-GO**입니다.
+- macOS와 Linux는 복사한 설치형 패키지 테스트를 CI에서 실행하지만, 실제 Codex 설치 환경의 수동 라이브 검증은 아직 남아 있습니다.
 
-따라서 현재 버전은 기능을 시험해 볼 수 있는 공개 베타로 보세요. 중요한 변경은 항상 `git diff`, 테스트 결과, reviewer 의견을 함께 확인해야 합니다.
+따라서 지금은 기능을 시험해 보는 단계입니다. 중요한 변경은 항상 별도 브랜치나 복사본에서 실행하고, `git diff`, 테스트 결과, reviewer 의견을 함께 확인하세요.
 
 ## 더 자세히 보기
 
@@ -197,11 +199,15 @@ python scripts\validate_orchestration.py --scope all
 
 ## Pilot boundaries
 
-아래 여섯 항목은 파일럿 평가가 README에서 직접 확인하는 안전 경계입니다.
+아래 항목은 공개 베타의 안전 경계와 한계입니다.
 
 - 저장소 범위 설정만 사용합니다.
 - 사용자 전역 `~/.codex`는 변경하지 않습니다.
 - `$codex-orchestrator`를 명시적으로 호출할 때만 활성화됩니다.
-- 메인은 읽기 전용이며 `worker`만 소스 파일을 수정합니다.
-- Windows에서는 새 전역 설정을 만들지 않으며, `worker`만 기존 Windows sandbox 설정으로 `workspace-write`를 사용합니다.
+- 패키지의 표준 실행기는 Python `run_orchestration.py`입니다. 저장소의 PowerShell wrapper는 Windows 파일럿 평가용입니다.
+- `deep-reasoner`, `runner`, `reviewer`는 항상 `read-only`이고, `worker`만 `workspace-write`입니다. 설정 파일로 이 권한을 바꿀 수 없습니다.
+- 컨트롤러 로그는 worker workspace 밖의 새 빈 output directory에만 만듭니다. 기존 디렉터리, 심볼릭 링크, junction/reparse point가 포함된 경로는 거부합니다.
+- 링크·재분석 지점 검사는 컨트롤러가 만들고 읽는 산출물을 보호합니다. 그러나 같은 운영체제 계정 권한을 가진 악성 프로젝트나 동시 프로세스까지 막는 보안 경계는 아닙니다.
+- `allowed files`는 현재 지시용 범위이며 운영체제가 강제하는 파일별 권한이 아닙니다.
+- Windows에서는 새 전역 설정을 만들지 않습니다.
 - 1차 파일럿은 hooks와 `AGENTS.md`를 사용하지 않습니다.

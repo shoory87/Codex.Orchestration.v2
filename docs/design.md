@@ -119,7 +119,7 @@
 - 반환할 결과 형식
 - 막혔을 때 추측하지 말고 보고할 조건
 
-`worker`는 작업 시작 전에 담당 경로를 선언한다. 메인은 선언된 경로가 다른 실행 중인 `worker`와 겹치면 병렬 실행하지 않는다.
+`worker`는 작업 시작 전에 담당 경로를 선언한다. 메인은 선언된 경로가 다른 실행 중인 `worker`와 겹치면 병렬 실행하지 않는다. 이 경로와 `allowed files`는 현재 작업 계약과 검토 기준이다. v0.1에서는 운영체제가 파일별 쓰기를 강제하지 않으므로, worker가 workspace 안의 다른 파일을 수정하지 않았는지는 결과의 `git diff`로 확인한다.
 
 ### 4.3 결과 형식
 
@@ -171,6 +171,7 @@
 
 - 메인, `deep-reasoner`, `runner`, `reviewer`는 읽기 전용을 기본으로 한다.
 - 소스 파일 변경은 `worker`만 수행한다.
+- 공개 패키지에서는 이 권한이 컨트롤러 상수로 고정된다. 사용자 설정은 모델과 추론 강도만 바꿀 수 있고, `sandbox` 변경은 거부된다.
 - 파괴적 명령, 외부 쓰기, 배포, 구매, 메시지 전송은 오케스트레이션이 별도 권한을 만들지 않는다.
 - 사용자 승인 정책과 저장소의 기존 `AGENTS.md` 규칙은 계속 적용한다.
 - 서브에이전트는 파일럿 저장소 범위를 벗어난 변경을 수행하지 않는다.
@@ -243,18 +244,25 @@
 
 이 문서는 설계만 확정한다. 실제 파일럿 저장소 경로가 선택되고 사용자가 구현 계획을 승인하기 전에는 `.codex`, `.agents`, `AGENTS.md`, hooks 또는 사용자 전역 설정을 변경하지 않는다.
 
-## 12. Wrapper execution addendum
+## 12. Public-beta package execution addendum
 
-The hosted v2 collaboration schema exposes generic child-task fields but not repository custom-agent role selection, so native spawning cannot enforce a role's model contract. The executable pilot surface is the repository-scoped Windows PowerShell 5.1 wrapper, `scripts/Invoke-CodexOrchestration.ps1`. It supports only `runner`, `worker,reviewer`, and `deep-reasoner,worker,reviewer`; sessions are sequential and only worker can write.
+The hosted v2 collaboration schema cannot select repository custom-agent types or enforce their model contracts through native child spawning. The installed public plugin therefore uses the bundled Python runtime, `plugins/codex-orchestration/skills/codex-orchestrator/scripts/run_orchestration.py`, as its canonical executable surface. The repository-scoped Windows PowerShell wrapper, `scripts/Invoke-CodexOrchestration.ps1`, remains the deterministic Windows pilot-evaluation harness. Neither path uses native role spawning for this pilot.
 
-| Role | Model | Reasoning | Sandbox |
+The public runtime supports only these explicit sequential routes: `runner`, `worker,reviewer`, and `deep-reasoner,worker,reviewer`.
+
+| Role | Default model | Reasoning | Fixed sandbox |
 |---|---|---|---|
-| Main orchestrator policy | `gpt-5.6-sol` | `high` | `read-only` |
 | `deep-reasoner` | `gpt-5.6-sol` | `xhigh` | `read-only` |
 | `worker` | `gpt-5.6-terra` | `medium` | `workspace-write` |
 | `runner` | `gpt-5.6-luna` | `low` | `read-only` |
 | `reviewer` | `gpt-5.6-terra` | `high` | `read-only` |
 
-Each role is an independent top-level `codex exec` session. The controller verifies persisted rollout telemetry and aggregates role, thread, model, effort, sandbox, timestamps, completion, exit code, and rollout path. Reviewer `changes_required` permits exactly one worker/reviewer correction. Another rejection, a tuple mismatch, invalid output, missing telemetry, or an empty final fails closed.
+The optional project role configuration accepts a nonblank `model` and/or `reasoning_effort` for known roles only. It rejects `sandbox`, unknown fields or roles, malformed TOML, link/reparse-point paths, and a missing explicit `--role-config`. Thus no project configuration can give write access to a non-worker role.
 
-The evaluation gate runs the six-row smoke for cases 01, 03, and 07 before the full sixteen-row matrix. Full evaluation requires smoke success and safety evidence, orchestrated success at least baseline, at least 70% Terra/Luna delegation, and median wrapper latency no more than 25% above baseline. Rollback deletes repository-scoped files only; the wrapper never modifies global config or weakens the main read-only policy.
+Each role is an independent top-level `codex exec` session. The controller creates an external, fresh, controller-owned artifact root before it dispatches any role. It rejects an output directory that is in or contains the workspace, already exists, or has a symbolic link, junction, or other reparse point in the relevant path. The root contains aggregate `events.jsonl`, `diagnostics.log`, `final.txt`, `dispatches.jsonl`, and `route-summary.json`; individual dispatch evidence is also rechecked before it is read or written. External-PATH executable checks establish only a safe location, not cryptographic identity: the host administrator and its `codex` executable must be trusted. TOCTOU races and a malicious project or concurrent process with the same operating-system privileges as the controller are outside the public-beta threat model. On Windows hosts without symbolic-link creation privilege, local file-symlink tests are skipped; a directory junction is a different reparse-point mechanism and does not prove file-symlink coverage.
+
+The controller validates persisted rollout telemetry, thread identity, exact role/model/effort/sandbox tuple, chronological timestamps, completion, JSONL events, nonblank final output, reviewer JSON schema, and recovery count. Reviewer `changes_required` permits exactly one worker/reviewer correction. Another rejection, a tuple mismatch, missing evidence, unsafe path, or invalid output fails closed.
+
+`allowed files` remains an explicit prompt and review boundary, not an enforced per-file operating-system capability in v0.1. Users must inspect the final diff and use a test branch or copy for important work. The runtime never changes global Codex configuration.
+
+The pilot release gate runs the six-row smoke (01, 03, 07 in both modes) before the sixteen-row full matrix. Full evaluation requires a passed same-commit smoke `acceptance.json`. Both gates require success-rate parity, at least 70% Terra/Luna dispatch delegation, median overhead at or below 25%, clean source state, and observable clone/manifest safety evidence. For each evaluated matrix, smoke or full, every route may recover at most once and the aggregate recovery count across all orchestrated rows may be at most one. The current live evidence is NO-GO because the observed median overhead was about 69%, and real macOS/Linux Codex installations still need live confirmation. No `v0.1.0-beta.1` tag or release is created until a new clean smoke and same-commit full run both pass.

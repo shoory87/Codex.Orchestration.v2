@@ -1,20 +1,31 @@
-# Install Codex Orchestration
+# Install Codex Orchestration (public beta)
 
 Requirements: Codex CLI, Python 3.11 or newer, Git, and access to the models selected for each role.
 
+## Install only from the immutable beta tag
+
+This hardening branch is **not** an install target. Do not install from `main` or from an untagged branch. The command below is valid only after the matching `v0.1.0-beta.1` tag is published following a passing live smoke and full acceptance run:
+
 ```powershell
-codex plugin marketplace add shoory87/Codex.Orchestration --ref main
+codex plugin marketplace add shoory87/Codex.Orchestration --ref v0.1.0-beta.1
 ```
 
-Install `codex-orchestration` from the plugin browser, then start a new Codex task and invoke `$codex-orchestrator`.
+If the tag does not exist yet, the command should fail. Wait for the tagged beta or clone the repository to run contributor checks. Then install `codex-orchestration` from the plugin browser, start a new Codex task, and invoke `$codex-orchestrator`.
 
-The default roles are read-only except for `worker`. To choose models for one project, create `.codex-orchestration.toml` in that project:
+## Role policy and per-project model settings
+
+The packaged Python runtime is the canonical public runtime. Its sandbox policy is fixed: `worker` uses `workspace-write`; `deep-reasoner`, `runner`, and `reviewer` use `read-only`. A project may override only `model` and `reasoning_effort` in `.codex-orchestration.toml`:
 
 ```toml
 [roles.worker]
 model = "your-write-capable-model"
 reasoning_effort = "medium"
-sandbox = "workspace-write"
 ```
 
-Specify every changed field explicitly. The plugin never changes global Codex configuration and rejects write access for any non-worker role.
+Do not add a `sandbox` entry. Every sandbox override, unknown role, malformed configuration, link/reparse-point configuration path, or missing explicit `--role-config` is rejected. The plugin never changes global Codex configuration.
+
+## Output and scope limits
+
+The controller requires a fresh output directory outside the target workspace. It writes `events.jsonl`, `diagnostics.log`, `final.txt`, `dispatches.jsonl`, and `route-summary.json` there before dispatch. Existing output paths and paths containing a symlink, junction, or other reparse point are rejected.
+
+`allowed files` is an instruction and review boundary, not an operating-system-enforced per-file permission in v0.1. The worker can write within the target workspace, so inspect `git diff` and use a test branch or copy for important work. Link/reparse checks protect controller artifacts, but external-PATH executable checks establish only a safe location, not cryptographic identity: trust the host administrator and its `codex` executable. TOCTOU races and a malicious project or concurrent process with the same operating-system privileges are outside this beta threat model. On Windows hosts without symbolic-link creation privilege, local file-symlink tests are skipped; a directory junction is a different reparse-point mechanism and does not prove file-symlink coverage.
