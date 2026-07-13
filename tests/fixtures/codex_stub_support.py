@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -108,7 +110,7 @@ def _write_rollout(
     completion: str,
     *,
     suffix: str = "",
-) -> None:
+) -> Path:
     started = datetime.now(UTC)
     completed = started + timedelta(
         seconds=int(os.environ.get("PILOT_STUB_COMPLETION_DELAY_SECONDS", "0"))
@@ -166,6 +168,50 @@ def _write_rollout(
         "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
         encoding="utf-8",
     )
+    return rollout
+
+
+def hold_rollout_lock(path: Path) -> None:
+    """Keep a fresh rollout exclusively open until the test cleanup terminates it."""
+    ready_path = path.with_name(f"{path.name}.lock-ready")
+    pid_path = path.with_name(f"{path.name}.lock-pid")
+    command = (
+        "$stream = [System.IO.FileStream]::new("
+        "$env:PILOT_STUB_LOCK_PATH, "
+        "[System.IO.FileMode]::Open, "
+        "[System.IO.FileAccess]::Read, "
+        "[System.IO.FileShare]::None); "
+        "[System.IO.File]::WriteAllText($env:PILOT_STUB_LOCK_READY, 'ready'); "
+        "Start-Sleep -Seconds 30; "
+        "$stream.Dispose()"
+    )
+    environment = os.environ.copy()
+    environment["PILOT_STUB_LOCK_PATH"] = str(path)
+    environment["PILOT_STUB_LOCK_READY"] = str(ready_path)
+    process = subprocess.Popen(
+        (
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            command,
+        ),
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pid_path.write_text(str(process.pid), encoding="utf-8")
+    for _ in range(100):
+        if ready_path.is_file():
+            return
+        if process.poll() is not None:
+            raise RuntimeError("rollout lock helper stopped before acquiring its lock")
+        time.sleep(0.01)
+    process.terminate()
+    raise RuntimeError("rollout lock helper did not acquire its lock")
 
 
 def write_top_level_rollout(
@@ -179,7 +225,7 @@ def write_top_level_rollout(
     session_dir = codex_home / "sessions" / "2026" / "07" / "11"
     session_dir.mkdir(parents=True, exist_ok=True)
     if os.environ.get("PILOT_STUB_UNRELATED_ROLLOUT") == "1":
-        _write_rollout(
+        unrelated_rollout = _write_rollout(
             session_dir,
             str(uuid4()),
             workspace,
@@ -188,6 +234,8 @@ def write_top_level_rollout(
             "read-only",
             "task_complete",
         )
+        if os.environ.get("PILOT_STUB_UNRELATED_LOCKED_ROLLOUT") == "1":
+            hold_rollout_lock(unrelated_rollout)
     if os.environ.get("PILOT_STUB_MISSING_ROLLOUT") == "1":
         return
     completion = (
@@ -195,7 +243,7 @@ def write_top_level_rollout(
         if os.environ.get("PILOT_STUB_INCOMPLETE_COMPLETION") == "1"
         else "task_complete"
     )
-    _write_rollout(
+    target_rollout = _write_rollout(
         session_dir,
         thread_id,
         workspace,
@@ -204,6 +252,8 @@ def write_top_level_rollout(
         os.environ.get("PILOT_STUB_SANDBOX_OVERRIDE", sandbox),
         completion,
     )
+    if os.environ.get("PILOT_STUB_TARGET_LOCKED_ROLLOUT") == "1":
+        hold_rollout_lock(target_rollout)
     if os.environ.get("PILOT_STUB_DUPLICATE_MATCHING_ROLLOUT") == "1":
         _write_rollout(
             session_dir,

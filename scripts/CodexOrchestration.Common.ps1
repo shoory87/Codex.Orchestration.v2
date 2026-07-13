@@ -568,6 +568,7 @@ function Test-CodexEventStream {
     $ThreadStartedIndex = -1
     $TurnCompletedIndex = -1
     $LastEventType = ''
+    $TerminalThreadIdPresent = $false
     $TerminalThreadIds = [System.Collections.Generic.List[string]]::new()
     $SafeEventsPath = Assert-CodexSafeRegularFile -Path $EventsPath -Label 'Events'
 
@@ -612,16 +613,18 @@ function Test-CodexEventStream {
                 $TurnCompletedIndex = $EventCount
             }
             $ThreadIdProperty = $Event.PSObject.Properties['thread_id']
-            if (
-                $null -eq $ThreadIdProperty -or
-                $ThreadIdProperty.Value -isnot [string] -or
-                [string]::IsNullOrWhiteSpace($ThreadIdProperty.Value)
-            ) {
-                $Valid = $false
-                Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex turn.completed event must include a nonblank thread ID.'
-            }
-            else {
-                $TerminalThreadIds.Add($ThreadIdProperty.Value)
+            if ($null -ne $ThreadIdProperty) {
+                $TerminalThreadIdPresent = $true
+                if (
+                    $ThreadIdProperty.Value -isnot [string] -or
+                    [string]::IsNullOrWhiteSpace($ThreadIdProperty.Value)
+                ) {
+                    $Valid = $false
+                    Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex turn.completed thread ID must be a nonblank string when present.'
+                }
+                else {
+                    $TerminalThreadIds.Add($ThreadIdProperty.Value)
+                }
             }
         }
     }
@@ -646,11 +649,14 @@ function Test-CodexEventStream {
         $Valid = $false
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex terminal turn.completed event is not the final event after thread.started.'
     }
-    elseif ($TerminalThreadIds.Count -ne 1 -or [string]::IsNullOrWhiteSpace($TerminalThreadIds[0])) {
+    elseif ($TerminalThreadIdPresent -and (
+        $TerminalThreadIds.Count -ne 1 -or
+        [string]::IsNullOrWhiteSpace($TerminalThreadIds[0])
+    )) {
         $Valid = $false
-        Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex turn.completed event must include exactly one nonblank thread ID.'
+        Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex turn.completed event must include exactly one nonblank thread ID when present.'
     }
-    elseif ($TerminalThreadIds[0] -ne $ThreadId) {
+    elseif ($TerminalThreadIdPresent -and $TerminalThreadIds[0] -ne $ThreadId) {
         $Valid = $false
         Add-CodexDiagnostic -Path $DiagnosticsPath -Message 'Codex turn.completed thread ID does not match thread.started.'
     }
@@ -1020,6 +1026,16 @@ function Read-CodexPersistedRolloutStream {
     return $State
 }
 
+function Test-CodexRolloutPathMayMatchThread {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ThreadId
+    )
+
+    $Name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+    return $Name.IndexOf($ThreadId, [System.StringComparison]::Ordinal) -ge 0
+}
+
 function Get-CodexPersistedRollout {
     param(
         [Parameter(Mandatory = $true)][string]$Workspace,
@@ -1035,25 +1051,38 @@ function Get-CodexPersistedRollout {
             continue
         }
         $SafePath = [System.IO.Path]::GetFullPath($Path)
+        $TargetNamedPath = Test-CodexRolloutPathMayMatchThread -Path $SafePath -ThreadId $ThreadId
         $Before = Get-CodexLockedFileHash `
             -SessionRoot $SessionRoot `
             -Path $SafePath `
             -MaxBytes $script:CodexMaxPersistedRolloutBytes
         if ($null -eq $Before) {
-            Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout path or pre-open hash is unsafe: $SafePath"
-            return $null
+            if ($TargetNamedPath) {
+                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Target matching persisted role rollout path or pre-open hash is unsafe: $SafePath"
+                return $null
+            }
+            Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Skipping unavailable unrelated persisted role rollout: $SafePath"
+            continue
         }
         $Stream = $null
         try {
             $Stream = Open-CodexLockedFile -Path $SafePath
             $ReadIdentityBefore = Get-CodexLockedFileIdentity -Stream $Stream
             if (-not (Test-CodexSafeSessionEvidencePath -SessionRoot $SessionRoot -Path $SafePath)) {
-                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout path changed before open: $SafePath"
-                return $null
+                if ($TargetNamedPath) {
+                    Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Target matching persisted role rollout path changed before open: $SafePath"
+                    return $null
+                }
+                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Skipping unstable unrelated persisted role rollout: $SafePath"
+                continue
             }
             if ($ReadIdentityBefore -cne $Before.identity) {
-                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout file identity changed before validation: $SafePath"
-                return $null
+                if ($TargetNamedPath) {
+                    Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Target matching persisted role rollout file identity changed before validation: $SafePath"
+                    return $null
+                }
+                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Skipping unstable unrelated persisted role rollout: $SafePath"
+                continue
             }
             $ReadState = Read-CodexPersistedRolloutStream `
                 -Stream $Stream `
@@ -1077,13 +1106,21 @@ function Get-CodexPersistedRollout {
                 else {
                     'rollout changed during validation'
                 }
-                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout was rejected: $Reason ($SafePath)"
-                return $null
+                if ($TargetNamedPath) {
+                    Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Target matching persisted role rollout was rejected: $Reason ($SafePath)"
+                    return $null
+                }
+                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Skipping unstable unrelated persisted role rollout: $Reason ($SafePath)"
+                continue
             }
         }
         catch {
-            Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout could not be opened safely: $SafePath"
-            return $null
+            if ($TargetNamedPath) {
+                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Target matching persisted role rollout could not be opened safely: $SafePath"
+                return $null
+            }
+            Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Skipping unavailable unrelated persisted role rollout: $SafePath"
+            continue
         }
         finally {
             if ($Stream) { $Stream.Dispose() }
@@ -1092,6 +1129,23 @@ function Get-CodexPersistedRollout {
         $RolloutJsonValid = $ReadState.json_valid
         $RolloutStructureValid = $ReadState.structure_valid
         $SessionMetadata = @($Records | Where-Object { $_.type -eq 'session_meta' })
+        $MetadataForThread = @($SessionMetadata | Where-Object {
+            $_.payload -is [pscustomobject] -and
+            $_.payload.id -is [string] -and
+            -not [string]::IsNullOrWhiteSpace($_.payload.id) -and
+            $_.payload.id -ceq $ThreadId
+        })
+        if ($MetadataForThread.Count -eq 0) {
+            if ($TargetNamedPath) {
+                Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Target matching persisted role rollout does not bind thread '$ThreadId': $SafePath"
+                return $null
+            }
+            continue
+        }
+        if (-not $RolloutJsonValid -or -not $RolloutStructureValid) {
+            Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout is malformed for thread '$ThreadId': $SafePath"
+            return $null
+        }
         $InvalidSessionThreadMetadata = @($SessionMetadata | Where-Object {
             $_.payload -isnot [pscustomobject] -or
             $_.payload.id -isnot [string] -or
@@ -1101,19 +1155,6 @@ function Get-CodexPersistedRollout {
         })
         if ($InvalidSessionThreadMetadata.Count -ne 0) {
             Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout session thread IDs must be nonblank strings: $SafePath"
-            return $null
-        }
-        $MetadataForThread = @($SessionMetadata | Where-Object {
-            $_.payload -is [pscustomobject] -and
-            $_.payload.id -is [string] -and
-            -not [string]::IsNullOrWhiteSpace($_.payload.id) -and
-            $_.payload.id -ceq $ThreadId
-        })
-        if ($MetadataForThread.Count -eq 0) {
-            continue
-        }
-        if (-not $RolloutJsonValid -or -not $RolloutStructureValid) {
-            Add-CodexDiagnostic -Path $DiagnosticsPath -Message "Persisted role rollout is malformed for thread '$ThreadId': $SafePath"
             return $null
         }
         if ($SessionMetadata.Count -ne 1 -or $MetadataForThread.Count -ne 1) {

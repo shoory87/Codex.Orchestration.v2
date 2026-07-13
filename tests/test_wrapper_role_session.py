@@ -299,11 +299,6 @@ class WrapperRoleSessionTests(WrapperTestCase):
                 "thread",
             ),
             (
-                "terminal-without-thread-id",
-                {"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"},
-                "thread",
-            ),
-            (
                 "mismatched-rollout-thread",
                 {"PILOT_STUB_THREAD_ID": "rollout-thread", "PILOT_STUB_EVENT_THREAD_ID": "event-thread"},
                 "rollout",
@@ -321,6 +316,52 @@ class WrapperRoleSessionTests(WrapperTestCase):
                     diagnostic,
                     Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
                 )
+
+    def test_accepts_terminal_without_thread_id_when_started_thread_has_strict_rollout(self) -> None:
+        result = self._role_result(
+            self.run_role_session(environment={"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"})
+        )["result"]
+
+        self.assertTrue(result["valid"])
+        self.assertTrue(result["source_rollout"])
+
+    def test_rejects_terminal_without_thread_id_when_rollout_does_not_bind_started_thread(self) -> None:
+        result = self._role_result(
+            self.run_role_session(
+                environment={
+                    "PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1",
+                    "PILOT_STUB_SESSION_ID": "wrong-session",
+                }
+            )
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+
+    def test_skips_a_fresh_unrelated_locked_rollout_and_keeps_matching_evidence(self) -> None:
+        result = self._role_result(
+            self.run_role_session(
+                environment={
+                    "PILOT_STUB_UNRELATED_ROLLOUT": "1",
+                    "PILOT_STUB_UNRELATED_LOCKED_ROLLOUT": "1",
+                }
+            )
+        )["result"]
+
+        self.assertTrue(result["valid"])
+        self.assertTrue(result["source_rollout"])
+
+    def test_rejects_a_locked_rollout_that_matches_the_started_thread(self) -> None:
+        result = self._role_result(
+            self.run_role_session(environment={"PILOT_STUB_TARGET_LOCKED_ROLLOUT": "1"})
+        )["result"]
+
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["source_rollout"], "")
+        self.assertIn(
+            "target",
+            Path(result["diagnostics"]).read_text(encoding="utf-8-sig").lower(),
+        )
 
     def test_rejects_unknown_role(self) -> None:
         result = self.run_role_session("unknown")
