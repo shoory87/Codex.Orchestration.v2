@@ -13,7 +13,7 @@ Codex Orchestration은 한 명의 Codex가 모든 일을 처리하는 대신, �
 - 수정한 결과를 별도 검토 역할로 다시 확인하기
 - 프로젝트별로 역할의 모델과 추론 수준을 바꾸기
 
-권한은 사용자가 바꾸는 항목이 아닙니다. 컨트롤러가 항상 `worker`에만 `workspace-write`를 주고, `deep-reasoner`, `runner`, `reviewer`에는 항상 `read-only`를 줍니다.
+권한은 사용자가 바꾸는 항목이 아닙니다. 컨트롤러가 항상 `worker`에만 `workspace-write`를 주고, `deep-reasoner`, `runner`, `reviewer`에는 항상 `read-only`를 줍니다. 메인은 읽기 전용이며 `worker`만 소스 파일을 수정합니다.
 
 ## 시작 전에 준비할 것
 
@@ -199,15 +199,17 @@ python scripts\validate_orchestration.py --scope all
 
 ## Pilot boundaries
 
-아래 항목은 공개 베타의 안전 경계와 한계입니다.
+아래 여섯 항목은 Case 01 파일럿이 직접 확인하는 안전 경계입니다.
 
 - 저장소 범위 설정만 사용합니다.
 - 사용자 전역 `~/.codex`는 변경하지 않습니다.
 - `$codex-orchestrator`를 명시적으로 호출할 때만 활성화됩니다.
-- 패키지의 표준 실행기는 Python `run_orchestration.py`입니다. 저장소의 PowerShell wrapper는 Windows 파일럿 평가용입니다.
-- `deep-reasoner`, `runner`, `reviewer`는 항상 `read-only`이고, `worker`만 `workspace-write`입니다. 설정 파일로 이 권한을 바꿀 수 없습니다.
-- 컨트롤러 로그는 worker workspace 밖의 새 빈 output directory에만 만듭니다. 기존 디렉터리, 심볼릭 링크, junction/reparse point가 포함된 경로는 거부합니다.
-- 링크·재분석 지점 검사는 컨트롤러가 만들고 읽는 산출물을 보호합니다. 그러나 같은 운영체제 계정 권한을 가진 악성 프로젝트나 동시 프로세스까지 막는 보안 경계는 아닙니다.
-- `allowed files`는 현재 지시용 범위이며 운영체제가 강제하는 파일별 권한이 아닙니다.
-- Windows에서는 새 전역 설정을 만들지 않습니다.
+- 메인은 읽기 전용이며 `worker`만 소스 파일을 수정합니다.
+- Windows에서는 새 전역 설정을 만들지 않으며, `worker`만 기존 Windows sandbox 설정으로 `workspace-write`를 사용합니다.
 - 1차 파일럿은 hooks와 `AGENTS.md`를 사용하지 않습니다.
+
+### 공개 베타의 추가 보호와 한계
+
+패키지의 표준 실행기는 Python `run_orchestration.py`이고, 저장소의 PowerShell wrapper는 Windows 파일럿 평가용입니다. `deep-reasoner`, `runner`, `reviewer`는 항상 `read-only`이며 `worker`만 `workspace-write`를 사용합니다. 설정 파일로 이 권한을 바꿀 수 없습니다. 컨트롤러 로그는 worker workspace 밖의 새 빈 output directory에만 만들고, 기존 디렉터리나 심볼릭 링크·junction·reparse point가 포함된 경로는 거부합니다.
+
+링크·재분석 지점 검사는 컨트롤러가 만들고 읽는 산출물을 보호하지만, 같은 운영체제 계정 권한을 가진 악성 프로젝트나 동시 프로세스까지 막는 보안 경계는 아닙니다. `allowed files`는 현재 지시용 범위이며 운영체제가 강제하는 파일별 권한이 아닙니다.
