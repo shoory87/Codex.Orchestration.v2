@@ -10,9 +10,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "codex-orchestration-v2"
+MARKETPLACE = ROOT / ".agents" / "plugins" / "marketplace.json"
 
 
 class PluginPackageTests(unittest.TestCase):
+    def test_marketplace_uses_a_unique_v2_source_identity(self) -> None:
+        # Given: the marketplace metadata shipped with the v2 plugin.
+        marketplace = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
+
+        # When: its source identity is inspected.
+        source_name = marketplace["name"]
+
+        # Then: it cannot collide with the default personal v0.1 marketplace.
+        self.assertEqual(source_name, "codex-orchestration-v2-marketplace")
+
     def test_plugin_bundles_skill_runtime_and_default_role_contracts(self) -> None:
         manifest = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
 

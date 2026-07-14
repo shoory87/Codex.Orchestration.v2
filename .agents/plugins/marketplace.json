@@ -1,7 +1,7 @@
 {
-  "name": "personal",
+  "name": "codex-orchestration-v2-marketplace",
   "interface": {
-    "displayName": "Personal"
+    "displayName": "Codex Orchestration v0.2 Marketplace"
   },
   "plugins": [
     {
