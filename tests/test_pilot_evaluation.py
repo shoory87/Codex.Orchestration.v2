@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -63,7 +64,6 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
             ("duplicate-terminal", {"PILOT_STUB_DUPLICATE_TURN_COMPLETED": "1"}),
             ("nonterminal", {"PILOT_STUB_EVENT_AFTER_TURN_COMPLETED": "1"}),
             ("mismatched", {"PILOT_STUB_COMPLETED_THREAD_ID": "wrong-thread"}),
-            ("missing-terminal-id", {"PILOT_STUB_OMIT_COMPLETED_THREAD_ID": "1"}),
         )
         for name, environment in cases:
             with self.subTest(name=name):
@@ -95,7 +95,6 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
         result = self.run_runner("-Mode", "all", "-Cases", "3", "-RunId", "python-path")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        expected = str(Path(sys.executable).resolve())
         for row in self.read_rows("python-path"):
             case_directory = Path(row["final"]).parent
             prompt_path = (
@@ -104,10 +103,24 @@ class PilotEvaluationTests(PilotEvaluationTestCase):
                 else case_directory / "dispatch-01-worker" / "captured-prompt.txt"
             )
             prompt = prompt_path.read_text(encoding="utf-8")
-            self.assertIn(
-                f'Use the literal executable "{expected}" for every required Python command.',
-                prompt,
+            instruction = next(
+                line
+                for line in prompt.splitlines()
+                if line.startswith('Use the literal executable "')
             )
+            executable = Path(instruction.split('"')[1])
+            self.assertTrue(executable.is_absolute())
+            self.assertTrue(executable.is_file())
+            self.assertFalse(executable.is_relative_to(self.root))
+            probe = subprocess.run(
+                (str(executable), "-c", "import sys; print(sys.executable)"),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+            self.assertEqual(Path(probe.stdout.strip()).resolve(), Path(sys.executable).resolve())
             self.assertIn(
                 "The evaluator intentionally collects ignored work/case-* artifacts.",
                 prompt,

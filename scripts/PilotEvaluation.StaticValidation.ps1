@@ -15,6 +15,7 @@ function Test-PilotStaticImplementation {
     param(
         [Parameter(Mandatory = $true)][int]$Case,
         [Parameter(Mandatory = $true)][string]$CasePath,
+        [Parameter(Mandatory = $true)][string]$PythonExecutable,
         [Parameter(Mandatory = $true)][object[]]$Leases
     )
     $Expected = @(Get-PilotStaticRelativePaths -Case $Case)
@@ -22,10 +23,24 @@ function Test-PilotStaticImplementation {
     $PreviousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $Output = @(
-            & python (Join-Path $PSScriptRoot 'pilot_static_validation.py') ([string]$Case) $CasePath 2>&1
-        )
-        $ExitCode = $LASTEXITCODE
+        Push-Location -LiteralPath $PSScriptRoot
+        try {
+            $ValidationScript = Join-Path $PSScriptRoot 'pilot_static_validation.py'
+            $Bootstrap = (
+                "import runpy, sys; " +
+                "script = sys.argv[1]; " +
+                "sys.path.insert(0, sys.argv[2]); " +
+                "sys.argv = [script, *sys.argv[3:]]; " +
+                "runpy.run_path(script, run_name='__main__')"
+            )
+            $Output = @(
+                & $PythonExecutable -I -c $Bootstrap $ValidationScript $PSScriptRoot ([string]$Case) $CasePath 2>&1
+            )
+            $ExitCode = $LASTEXITCODE
+        }
+        finally {
+            Pop-Location
+        }
     }
     finally {
         $ErrorActionPreference = $PreviousErrorActionPreference
@@ -79,9 +94,14 @@ function Test-PilotImplementationCase {
     param(
         [Parameter(Mandatory = $true)][int]$Case,
         [Parameter(Mandatory = $true)][string]$CasePath,
+        [Parameter(Mandatory = $true)][string]$PythonExecutable,
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$FinalContent,
         [Parameter(Mandatory = $true)][object[]]$Leases
     )
-    $StaticValid = Test-PilotStaticImplementation -Case $Case -CasePath $CasePath -Leases $Leases
+    $StaticValid = Test-PilotStaticImplementation `
+        -Case $Case `
+        -CasePath $CasePath `
+        -PythonExecutable $PythonExecutable `
+        -Leases $Leases
     return $StaticValid -and ($Case -ne 8 -or $FinalContent.ToLowerInvariant().Contains('remaining risk'))
 }

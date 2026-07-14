@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -142,6 +143,130 @@ class PilotProfileResolverTests(PilotEvaluationTestCase):
         self.assertEqual(payload["throws"], [True] * 11)
         self.assertTrue(payload["unchanged"])
         self.assertRegex(str(payload["sha256"]), r"^[0-9a-f]{64}$")
+        self.assert_no_fake_codex_dispatch()
+
+    def test_allows_concurrent_profile_manifest_readers_while_excluding_writers(self) -> None:
+        ready_path = self.root / "manifest-reader.ready"
+        manifest_path = self.root / "references" / "pilot-role-profiles.toml"
+        holder_command = r'''
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.SafeIO.ps1')
+$stream = Open-PilotLockedFile -Path $env:PILOT_PROFILE_MANIFEST
+try {
+    [System.IO.File]::WriteAllText($env:PILOT_PROFILE_READER_READY, 'ready')
+    Start-Sleep -Seconds 10
+}
+finally {
+    $stream.Dispose()
+}
+'''
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "PILOT_PROFILE_ROOT": str(self.root),
+                "PILOT_PROFILE_MANIFEST": str(manifest_path),
+                "PILOT_PROFILE_READER_READY": str(ready_path),
+            }
+        )
+
+        holder = subprocess.Popen(
+            ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", holder_command),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while not ready_path.is_file() and holder.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not ready_path.is_file():
+                _, holder_stderr = holder.communicate(timeout=5)
+                self.fail(holder_stderr)
+
+            started = time.monotonic()
+            reader = self.run_profile_resolver("'default'")
+            elapsed = time.monotonic() - started
+            self.assertEqual(reader.returncode, 0, reader.stdout + reader.stderr)
+            self.assertLess(elapsed, 2, "a concurrent reader must not wait for the held reader to close")
+
+            writer_command = r'''
+$ErrorActionPreference = 'Stop'
+$blocked = $false
+try {
+    $stream = [System.IO.FileStream]::new(
+        $env:PILOT_PROFILE_MANIFEST,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::Read
+    )
+    $stream.Dispose()
+}
+catch [System.IO.IOException] {
+    $blocked = $true
+}
+if (-not $blocked) { throw 'manifest writer was allowed while a safe reader held it' }
+'''
+            writer = subprocess.run(
+                ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", writer_command),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+            )
+            self.assertEqual(writer.returncode, 0, writer.stdout + writer.stderr)
+        finally:
+            if holder.poll() is None:
+                holder.terminate()
+            holder.communicate(timeout=5)
+
+    def test_rejects_publicly_constructed_forged_profile_before_route_or_acceptance_use(self) -> None:
+        command = r'''
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.SafeIO.ps1')
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.Profiles.ps1')
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\CodexOrchestration.Common.ps1')
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.RouteValidation.ps1')
+. (Join-Path $env:PILOT_PROFILE_ROOT 'scripts\PilotEvaluation.Acceptance.ps1')
+$canonical = Resolve-PilotRoleProfile -Root $env:PILOT_PROFILE_ROOT -RoleProfile 'default'
+$tuples = [System.Collections.Generic.List[PilotResolvedRoleTuple]]::new()
+$tuples.Add([PilotResolvedRoleTuple]::new('deep-reasoner', 'gpt-5.6-sol', 'xhigh'))
+$tuples.Add([PilotResolvedRoleTuple]::new('worker', 'gpt-5.6-terra', 'medium'))
+$tuples.Add([PilotResolvedRoleTuple]::new('runner', 'gpt-5.6-luna', 'low'))
+$tuples.Add([PilotResolvedRoleTuple]::new('reviewer', 'gpt-5.6-terra', 'high'))
+$forged = [PilotResolvedRoleProfile]::new(
+    'forged-name',
+    ('0' * 64),
+    $tuples
+)
+$routeAccepted = $true
+try {
+    Get-PilotRouteExpectedRoleTuples `
+        -ProfileRoot $env:PILOT_PROFILE_ROOT `
+        -ResolvedPilotRoleProfile $forged | Out-Null
+}
+catch { $routeAccepted = $false }
+if ($routeAccepted) { throw 'route accepted a forged public profile' }
+$evidence = Get-PilotAcceptanceRoleProfileEvidence `
+    -ProfileRoot $env:PILOT_PROFILE_ROOT `
+    -ResolvedPilotRoleProfile $forged
+if ($evidence.valid) { throw 'acceptance accepted a forged public profile' }
+'''
+        environment = os.environ.copy()
+        environment["PILOT_PROFILE_ROOT"] = str(self.root)
+        result = subprocess.run(
+            ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_no_fake_codex_dispatch()
 
     def test_rejects_blank_non_string_unknown_and_path_profile_names_before_dispatch(self) -> None:

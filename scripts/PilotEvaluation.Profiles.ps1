@@ -2,6 +2,12 @@ $script:PilotProfileMaxBytes = 65536
 $script:PilotProfileNames = @('default', 'p2-worker-luna-reviewer-medium')
 $script:PilotProfileRoles = @('deep-reasoner', 'worker', 'runner', 'reviewer')
 $script:PilotProfileFields = @('model', 'reasoning_effort')
+$script:PilotProfileFixedSandboxes = @{
+    'deep-reasoner' = 'read-only'
+    'worker' = 'workspace-write'
+    'runner' = 'read-only'
+    'reviewer' = 'read-only'
+}
 $script:PilotProfileExpectedTuples = @{
     'default' = @{
         'deep-reasoner' = @('gpt-5.6-sol', 'xhigh')
@@ -233,4 +239,53 @@ function Resolve-PilotRoleProfile {
         (Get-PilotRoleProfileHash -Name $RoleProfile -Profile $Profile),
         $Tuples
     )
+}
+
+function Resolve-PilotCanonicalRoleProfile {
+    <#
+    Re-resolve an untrusted profile object by name and require a byte-for-byte
+    match with the repository-controlled profile contract before it is used.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][AllowNull()][object]$ResolvedPilotRoleProfile
+    )
+
+    $ProfileType = 'PilotResolvedRoleProfile' -as [type]
+    if ($null -eq $ProfileType -or $null -eq $ResolvedPilotRoleProfile -or
+        $ResolvedPilotRoleProfile.GetType() -ne $ProfileType) {
+        throw 'Pilot role profile must be a resolver-produced immutable profile.'
+    }
+    if ($ResolvedPilotRoleProfile.name -isnot [string] -or
+        [string]::IsNullOrWhiteSpace([string]$ResolvedPilotRoleProfile.name) -or
+        $ResolvedPilotRoleProfile.sha256 -isnot [string] -or
+        $ResolvedPilotRoleProfile.sha256 -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'Pilot role profile provenance fields are invalid.'
+    }
+    $Canonical = Resolve-PilotRoleProfile -Root $Root -RoleProfile ([string]$ResolvedPilotRoleProfile.name)
+    if (
+        $ResolvedPilotRoleProfile.name -cne $Canonical.name -or
+        $ResolvedPilotRoleProfile.sha256 -cne $Canonical.sha256 -or
+        @($ResolvedPilotRoleProfile.tuples).Count -ne $script:PilotProfileRoles.Count
+    ) {
+        throw 'Pilot role profile does not match the canonical source-controlled profile.'
+    }
+    for ($Index = 0; $Index -lt $script:PilotProfileRoles.Count; $Index++) {
+        $Actual = @($ResolvedPilotRoleProfile.tuples)[$Index]
+        $Expected = @($Canonical.tuples)[$Index]
+        if (
+            $null -eq $Actual -or
+            $Actual.role -isnot [string] -or
+            $Actual.model -isnot [string] -or
+            $Actual.reasoning_effort -isnot [string] -or
+            $Actual.role -cne $Expected.role -or
+            $Actual.model -cne $Expected.model -or
+            $Actual.reasoning_effort -cne $Expected.reasoning_effort -or
+            $Actual.role -cne $script:PilotProfileRoles[$Index] -or
+            -not $script:PilotProfileFixedSandboxes.ContainsKey([string]$Actual.role)
+        ) {
+            throw 'Pilot role profile tuples do not match the canonical fixed-policy contract.'
+        }
+    }
+    return $Canonical
 }

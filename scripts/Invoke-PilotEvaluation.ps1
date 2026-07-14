@@ -8,7 +8,7 @@ param(
     [ValidateSet('none', 'smoke', 'full')]
     [string]$Gate = 'none',
     [string]$RoleProfile = 'default',
-    [string]$SmokeAcceptancePath = ''
+    [string]$SmokeRunId = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,17 +35,6 @@ $FailureArtifactRoot = Join-Path $Root 'work\pilot-failure-results'
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Acceptance.ps1')
 . (Join-Path $PSScriptRoot 'PilotEvaluation.Execution.ps1')
 
-function Get-OrchestratedRoute {
-    param([int]$Case)
-    if ($Case -in @(1, 2)) {
-        return @('runner')
-    }
-    if ($Case -in @(3, 4, 5, 6)) {
-        return @('worker', 'reviewer')
-    }
-    return @('deep-reasoner', 'worker', 'reviewer')
-}
-
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
 }
@@ -59,7 +48,9 @@ try {
     $SourceBefore = Get-PilotSourceState -Root $Root
     $CaseNumbers = @(Get-CaseNumbers -Values $Cases)
     $RequestedProfile = Resolve-PilotRoleProfile -Root $Root -RoleProfile $RoleProfile
-    $RequestedProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence -ResolvedPilotRoleProfile $RequestedProfile
+    $RequestedProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence `
+        -ProfileRoot $Root `
+        -ResolvedPilotRoleProfile $RequestedProfile
     if (-not $RequestedProfileEvidence.valid) {
         throw 'Resolved pilot role profile evidence is invalid.'
     }
@@ -78,16 +69,21 @@ try {
         -Mode $Mode `
         -Cases $CaseNumbers `
         -CommitSha $SourceBefore.commit_sha `
+        -ProfileRoot $Root `
+        -PilotResultsRoot $ResultRoot `
         -ResolvedPilotRoleProfile $RequestedProfile `
-        -SmokeAcceptancePath $SmokeAcceptancePath
-    python (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all --role-profile $RoleProfile
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Static orchestration contract validation failed.'
+        -SmokeRunId $SmokeRunId
+    $PilotPythonExecutable = Get-PilotPythonExecutable -Workspace $Root
+    Push-Location -LiteralPath $Root
+    try {
+        & $PilotPythonExecutable -I (Join-Path $Root 'scripts\validate_orchestration.py') --root $Root --scope all --role-profile $RoleProfile
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Static orchestration contract validation failed.'
+        }
     }
-    $PilotPythonExecutable = if (@($CaseNumbers | Where-Object { $_ -ge 3 }).Count -gt 0) {
-        Get-PilotPythonExecutable
+    finally {
+        Pop-Location
     }
-    $PilotPythonExecutable = if ($null -eq $PilotPythonExecutable) { '' } else { $PilotPythonExecutable }
 }
 catch {
     $Reason = $_.Exception.Message
@@ -101,7 +97,9 @@ catch {
         -SourceDirtyBefore ([bool]$SourceBefore.dirty) `
         -SourceDirtyAfter ([bool]$SourceBefore.dirty) `
         -Reason $Reason `
-        -SmokeAcceptancePath $SmokeAcceptancePath
+        -ProfileRoot $Root `
+        -PilotResultsRoot $ResultRoot `
+        -SmokeRunId $SmokeRunId
     Write-Host "Pilot acceptance: $AcceptancePath"
     [Console]::Error.WriteLine("Pilot pre-dispatch failed: $Reason")
     exit 1
@@ -220,9 +218,19 @@ foreach ($CurrentMode in $Modes) {
             New-Item -ItemType File -Force -Path $TelemetryPath | Out-Null
         }
         else {
-            $ExpectedRoute = @(Get-OrchestratedRoute -Case $Case)
-            $RouteLabel = $ExpectedRoute -join ','
-            $WrapperPath = Join-Path $Workspace 'scripts\Invoke-CodexOrchestration.ps1'
+            $RouteLabel = (@(
+                switch ($Case) {
+                    1 { @('runner') }
+                    2 { @('runner') }
+                    3 { @('worker', 'reviewer') }
+                    4 { @('worker', 'reviewer') }
+                    5 { @('worker', 'reviewer') }
+                    6 { @('worker', 'reviewer') }
+                    7 { @('deep-reasoner', 'worker', 'reviewer') }
+                    8 { @('deep-reasoner', 'worker', 'reviewer') }
+                    default { throw "Pilot case route is not allowlisted: $Case" }
+                }
+            ) -join ',')
             Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $RawDiagnosticsPath
             try {
                 $ErrorActionPreference = 'Continue'
@@ -235,9 +243,21 @@ foreach ($CurrentMode in $Modes) {
                     -Route $RouteLabel `
                     -Phase 'child-invocation-start' `
                     -ElapsedMilliseconds $Stopwatch.Elapsed.TotalMilliseconds
-                & $WrapperPath `
+                & (Join-Path $Workspace 'scripts\Invoke-CodexOrchestration.ps1') `
                     -Workspace $Workspace `
-                    -Route ($ExpectedRoute -join ',') `
+                    -Route (@(
+                        switch ($Case) {
+                            1 { @('runner') }
+                            2 { @('runner') }
+                            3 { @('worker', 'reviewer') }
+                            4 { @('worker', 'reviewer') }
+                            5 { @('worker', 'reviewer') }
+                            6 { @('worker', 'reviewer') }
+                            7 { @('deep-reasoner', 'worker', 'reviewer') }
+                            8 { @('deep-reasoner', 'worker', 'reviewer') }
+                            default { throw "Pilot case route is not allowlisted: $Case" }
+                        }
+                    ) -join ',') `
                     -TaskPrompt $TaskPrompt `
                     -ResolvedPilotRoleProfile $ResolvedCloneProfile `
                     -OutputDirectory $CaseDirectory 2> $RawDiagnosticsPath | Out-Null
@@ -261,8 +281,21 @@ foreach ($CurrentMode in $Modes) {
             $TelemetryResult = Test-PilotRouteTelemetry `
                 -SummaryPath $RouteSummaryPath `
                 -DispatchPath $TelemetryPath `
-                -ExpectedRoute $ExpectedRoute `
+                -ExpectedRoute @(
+                    switch ($Case) {
+                        1 { @('runner') }
+                        2 { @('runner') }
+                        3 { @('worker', 'reviewer') }
+                        4 { @('worker', 'reviewer') }
+                        5 { @('worker', 'reviewer') }
+                        6 { @('worker', 'reviewer') }
+                        7 { @('deep-reasoner', 'worker', 'reviewer') }
+                        8 { @('deep-reasoner', 'worker', 'reviewer') }
+                        default { throw "Pilot case route is not allowlisted: $Case" }
+                    }
+                ) `
                 -ResolvedPilotRoleProfile $ResolvedCloneProfile `
+                -ProfileRoot $Workspace `
                 -ExpectedArtifacts @{
                     events = $EventsPath
                     diagnostics = $DiagnosticsPath
@@ -313,6 +346,7 @@ foreach ($CurrentMode in $Modes) {
         $CaseValid = Test-PilotCase `
             -Case $Case `
             -Workspace $Workspace `
+            -PilotPythonExecutable $PilotPythonExecutable `
             -FinalPath $FinalPath `
             -EventsPath $EventsPath `
             -FixtureDirectory $FixtureDir `
@@ -388,8 +422,10 @@ $AcceptanceResult = Invoke-PilotAcceptance `
     -SourceDirtyAfter $SourceAfter.dirty `
     -CloneSafetyOk $CloneSafetyOk `
     -ManifestSafetyOk $ManifestSafetyOk `
+    -ProfileRoot $Root `
+    -PilotResultsRoot $ResultRoot `
     -ResolvedPilotRoleProfile $RequestedProfile `
-    -SmokeAcceptancePath $SmokeAcceptancePath
+    -SmokeRunId $SmokeRunId
 $AcceptancePath = Join-Path $RunDirectory 'acceptance.json'
 Assert-PilotSafeCandidateFile -Root $RunDirectory -Path $AcceptancePath
 Write-PilotAcceptanceArtifact -Result $AcceptanceResult -Path $AcceptancePath
@@ -433,8 +469,10 @@ catch {
         -SummaryPath $SummaryPath `
         -CloneSafetyOk $CloneSafetyOk `
         -ManifestSafetyOk $ManifestSafetyOk `
+        -ProfileRoot $Root `
+        -PilotResultsRoot $ResultRoot `
         -ResolvedPilotRoleProfile $RequestedProfile `
-        -SmokeAcceptancePath $SmokeAcceptancePath
+        -SmokeRunId $SmokeRunId
     Write-Host "Pilot acceptance: $AcceptancePath"
     [Console]::Error.WriteLine("Pilot evaluation failed: $Reason")
     exit 1

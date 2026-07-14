@@ -5,14 +5,16 @@ $script:PilotDispatchFields = @(
 )
 
 function Get-PilotRouteExpectedRoleTuples {
-    param([Parameter(Mandatory = $true)][object]$ResolvedPilotRoleProfile)
+    param(
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
+        [Parameter(Mandatory = $true)][object]$ResolvedPilotRoleProfile
+    )
 
-    $ProfileType = 'PilotResolvedRoleProfile' -as [type]
-    if ($null -eq $ProfileType -or $ResolvedPilotRoleProfile.GetType() -ne $ProfileType) {
-        throw 'Route telemetry requires the resolver-produced immutable pilot role profile.'
-    }
+    $CanonicalProfile = Resolve-PilotCanonicalRoleProfile `
+        -Root $ProfileRoot `
+        -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
     $Expected = @{}
-    foreach ($Tuple in @($ResolvedPilotRoleProfile.tuples)) {
+    foreach ($Tuple in @($CanonicalProfile.tuples)) {
         if (
             $Tuple.role -isnot [string] -or
             $Tuple.model -isnot [string] -or
@@ -186,6 +188,7 @@ function Test-PilotRouteTelemetry {
         [Parameter(Mandatory = $true)][string]$DispatchPath,
         [Parameter(Mandatory = $true)][string[]]$ExpectedRoute,
         [Parameter(Mandatory = $true)][object]$ResolvedPilotRoleProfile,
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
         [Parameter(Mandatory = $true)][hashtable]$ExpectedArtifacts,
         [Parameter(Mandatory = $true)][string]$SessionRoot,
         [Parameter(Mandatory = $true)][string]$DiagnosticsPath
@@ -195,7 +198,9 @@ function Test-PilotRouteTelemetry {
     $SummarySuccess = $false
     $ExpectedRoleTuples = $null
     try {
-        $ExpectedRoleTuples = Get-PilotRouteExpectedRoleTuples -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+        $ExpectedRoleTuples = Get-PilotRouteExpectedRoleTuples `
+            -ProfileRoot $ProfileRoot `
+            -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
     }
     catch {
         $Errors.Add('route telemetry resolved pilot role profile is invalid')

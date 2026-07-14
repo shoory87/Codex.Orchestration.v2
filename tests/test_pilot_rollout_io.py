@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -12,6 +13,52 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PilotRolloutIoTests(unittest.TestCase):
+    def test_locked_utf8_snapshot_binds_hash_and_text_before_later_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            summary = root / "summary.csv"
+            original = "mode,case\nbaseline,01-query\n"
+            replacement = "mode,case\norchestrated,01-query\n"
+            summary.write_text(original, encoding="utf-8", newline="")
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "PILOT_MODULE_ROOT": str(ROOT / "scripts"),
+                    "PILOT_TEST_ROOT": str(root),
+                    "PILOT_TEST_PATH": str(summary),
+                    "PILOT_TEST_REPLACEMENT": replacement,
+                }
+            )
+            script = r'''
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_MODULE_ROOT 'PilotEvaluation.SafeIO.ps1')
+$snapshot = Get-PilotLockedUtf8Snapshot `
+    -Root $env:PILOT_TEST_ROOT `
+    -Path $env:PILOT_TEST_PATH `
+    -MaxBytes 1048576
+if ($null -eq $snapshot) { throw 'locked summary snapshot was unavailable' }
+[System.IO.File]::WriteAllText(
+    $env:PILOT_TEST_PATH,
+    $env:PILOT_TEST_REPLACEMENT,
+    [System.Text.UTF8Encoding]::new($false)
+)
+[pscustomobject]@{ sha256 = $snapshot.sha256; text = $snapshot.text } | ConvertTo-Json -Compress
+'''
+            result = subprocess.run(
+                ("powershell", "-NoProfile", "-Command", script),
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        snapshot = json.loads(result.stdout)
+        self.assertEqual(snapshot["sha256"], hashlib.sha256(original.encode("utf-8")).hexdigest())
+        self.assertEqual(snapshot["text"], original)
+        self.assertNotEqual(snapshot["sha256"], hashlib.sha256(replacement.encode("utf-8")).hexdigest())
+
     def test_accepts_real_persisted_metadata_without_ephemeral_property(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             session_root = Path(temporary) / "sessions"

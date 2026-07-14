@@ -32,8 +32,10 @@ function Assert-PilotPreDispatchGate {
         [Parameter(Mandatory = $true)][ValidateSet('baseline', 'orchestrated', 'all')][string]$Mode,
         [Parameter(Mandatory = $true)][int[]]$Cases,
         [Parameter(Mandatory = $true)][string]$CommitSha,
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
+        [Parameter(Mandatory = $true)][string]$PilotResultsRoot,
         [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
-        [string]$SmokeAcceptancePath = ''
+        [AllowEmptyString()][string]$SmokeRunId = ''
     )
 
     if ($Gate -eq 'none') {
@@ -46,8 +48,10 @@ function Assert-PilotPreDispatchGate {
     if ($Gate -eq 'full') {
         $Errors = [System.Collections.Generic.List[string]]::new()
         if (-not (Test-PilotSmokeArtifact `
-                -Path $SmokeAcceptancePath `
+                -PilotResultsRoot $PilotResultsRoot `
+                -SmokeRunId $SmokeRunId `
                 -CommitSha $CommitSha `
+                -ProfileRoot $ProfileRoot `
                 -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile `
                 -Errors $Errors)) {
             throw ($Errors -join '; ')
@@ -99,8 +103,10 @@ function Write-PilotFailureAcceptanceArtifact {
         [AllowEmptyString()][string]$SummaryPath = '',
         [bool]$CloneSafetyOk = $false,
         [bool]$ManifestSafetyOk = $false,
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
+        [Parameter(Mandatory = $true)][string]$PilotResultsRoot,
         [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
-        [string]$SmokeAcceptancePath = ''
+        [AllowEmptyString()][string]$SmokeRunId = ''
     )
 
     $ArtifactDirectory = New-PilotFailureArtifactDirectory -ArtifactRoots $ArtifactRoots -RunId $RunId
@@ -118,8 +124,10 @@ function Write-PilotFailureAcceptanceArtifact {
         -SourceDirtyAfter $SourceDirtyAfter `
         -CloneSafetyOk $CloneSafetyOk `
         -ManifestSafetyOk $ManifestSafetyOk `
+        -ProfileRoot $ProfileRoot `
+        -PilotResultsRoot $PilotResultsRoot `
         -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile `
-        -SmokeAcceptancePath $SmokeAcceptancePath `
+        -SmokeRunId $SmokeRunId `
         -AdditionalErrors @($Reason)
     Write-PilotAcceptanceArtifact -Result $Result -Path $AcceptancePath
     return $AcceptancePath

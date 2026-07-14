@@ -28,16 +28,138 @@ function Assert-CaseOneBoundaries {
     }
 }
 
+function Get-PilotHostPythonExecutableCandidates {
+    $Candidates = [System.Collections.Generic.List[string]]::new()
+    $LocalAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    if (-not [string]::IsNullOrWhiteSpace($LocalAppData)) {
+        $Candidates.Add((Join-Path $LocalAppData 'Python\bin\python.exe'))
+    }
+
+    $PythonCoreRoots = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Python\PythonCore',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Python\PythonCore',
+        'Registry::HKEY_CURRENT_USER\SOFTWARE\Python\PythonCore'
+    )
+    foreach ($PythonCoreRoot in $PythonCoreRoots) {
+        if (-not (Test-Path -LiteralPath $PythonCoreRoot)) {
+            continue
+        }
+        try {
+            $VersionKeys = @(Get-ChildItem -LiteralPath $PythonCoreRoot -ErrorAction Stop)
+        }
+        catch {
+            continue
+        }
+        foreach ($VersionKey in $VersionKeys) {
+            $InstallPathKey = Join-Path $VersionKey.PSPath 'InstallPath'
+            try {
+                $InstallPath = Get-Item -LiteralPath $InstallPathKey -ErrorAction Stop
+                $ExecutablePath = [string]$InstallPath.GetValue('ExecutablePath')
+                if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
+                    $InstallDirectory = [string]$InstallPath.GetValue('')
+                    if (-not [string]::IsNullOrWhiteSpace($InstallDirectory)) {
+                        $ExecutablePath = Join-Path $InstallDirectory 'python.exe'
+                    }
+                }
+                if (-not [string]::IsNullOrWhiteSpace($ExecutablePath)) {
+                    $Candidates.Add($ExecutablePath)
+                }
+            }
+            catch {
+                continue
+            }
+        }
+    }
+
+    $AppPathKeys = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\python.exe',
+        'Registry::HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\python.exe'
+    )
+    foreach ($AppPathKey in $AppPathKeys) {
+        try {
+            $AppPath = Get-Item -LiteralPath $AppPathKey -ErrorAction Stop
+            $ExecutablePath = [string]$AppPath.GetValue('')
+            if (-not [string]::IsNullOrWhiteSpace($ExecutablePath)) {
+                $Candidates.Add($ExecutablePath)
+            }
+        }
+        catch {
+            continue
+        }
+    }
+
+    return @($Candidates | Select-Object -Unique)
+}
+
+function Test-PilotTrustedPythonPublisher {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    try {
+        $Signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+        if ([string]$Signature.Status -cne 'Valid' -or $null -eq $Signature.SignerCertificate) {
+            return $false
+        }
+        $Publisher = $Signature.SignerCertificate.GetNameInfo(
+            [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+            $false
+        )
+        return $Publisher -ceq 'Python Software Foundation'
+    }
+    catch {
+        return $false
+    }
+}
+
+function Resolve-PilotTrustedPythonExecutable {
+    param(
+        [Parameter(Mandatory = $true)][string]$Workspace,
+        [string]$ControllerDirectory = (Get-Location).Path
+    )
+
+    $WorkspacePhysicalPath = Get-CodexPhysicalExistingPath -Path $Workspace -Label 'Pilot workspace'
+    $ControllerPhysicalPath = Get-CodexPhysicalExistingPath -Path $ControllerDirectory -Label 'Pilot controller current directory'
+    $Candidates = @(Get-PilotHostPythonExecutableCandidates)
+    $Rejected = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($Candidate in $Candidates) {
+        $CandidatePath = [string]$Candidate
+        if ([string]::IsNullOrWhiteSpace($CandidatePath)) {
+            continue
+        }
+        try {
+            $PhysicalPath = Get-CodexPhysicalRegularFilePath -Path $CandidatePath -Label 'Python executable'
+            if (Test-CodexPathIsWithin -Root $WorkspacePhysicalPath -Candidate $PhysicalPath) {
+                $Rejected.Add("$CandidatePath is within the workspace")
+                continue
+            }
+            if (Test-CodexPathIsWithin -Root $ControllerPhysicalPath -Candidate $PhysicalPath) {
+                $Rejected.Add("$CandidatePath is within the controller current directory")
+                continue
+            }
+            if (-not (Test-PilotTrustedPythonPublisher -Path $PhysicalPath)) {
+                $Rejected.Add("$CandidatePath does not have a valid Python Software Foundation signature")
+                continue
+            }
+            return $PhysicalPath
+        }
+        catch {
+            $Rejected.Add("${CandidatePath}: $($_.Exception.Message)")
+        }
+    }
+
+    $Detail = if ($Rejected.Count -gt 0) { " Rejected candidates: $($Rejected -join '; ')" } else { '' }
+    throw "No trusted Python executable signed by Python Software Foundation is available from known host installation sources outside the workspace and controller current directory.$Detail"
+}
+
 function Get-PilotPythonExecutable {
-    $Output = @(& python -c 'import sys; print(sys.executable)')
-    if ($LASTEXITCODE -ne 0 -or $Output.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$Output[0])) {
-        throw 'Unable to resolve the host Python executable for pilot evaluation.'
-    }
-    $Resolved = (Resolve-Path -LiteralPath ([string]$Output[0]) -ErrorAction Stop).Path
-    if (-not (Test-Path -LiteralPath $Resolved -PathType Leaf)) {
-        throw "Resolved Python executable is not a file: $Resolved"
-    }
-    return [System.IO.Path]::GetFullPath($Resolved)
+    param(
+        [Parameter(Mandatory = $true)][string]$Workspace,
+        [string]$ControllerDirectory = (Get-Location).Path
+    )
+
+    return Resolve-PilotTrustedPythonExecutable `
+        -Workspace $Workspace `
+        -ControllerDirectory $ControllerDirectory
 }
 
 function Add-PilotPythonExecutableInstruction {

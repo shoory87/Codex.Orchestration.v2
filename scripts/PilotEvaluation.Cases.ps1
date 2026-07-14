@@ -94,6 +94,7 @@ function Test-PilotCase {
     param(
         [Parameter(Mandatory = $true)][int]$Case,
         [Parameter(Mandatory = $true)][string]$Workspace,
+        [Parameter(Mandatory = $true)][string]$PilotPythonExecutable,
         [Parameter(Mandatory = $true)][string]$FinalPath,
         [Parameter(Mandatory = $true)][string]$EventsPath,
         [Parameter(Mandatory = $true)][string]$FixtureDirectory,
@@ -143,6 +144,7 @@ function Test-PilotCase {
                     Test-PilotImplementationCase `
                         -Case $Case `
                         -CasePath $CasePath `
+                        -PythonExecutable $PilotPythonExecutable `
                         -FinalContent $FinalContent `
                         -Leases $Leases
                 }

@@ -82,17 +82,37 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("ast.parse", validator)
         self.assertNotIn("importlib", validator)
 
-    def test_rollout_reader_is_bounded_and_locking(self) -> None:
+    def test_rollout_reader_is_bounded_and_allows_only_reader_sharing(self) -> None:
         safe_io_path = ROOT.joinpath("scripts", "PilotEvaluation.SafeIO.ps1")
 
         self.assertTrue(safe_io_path.is_file())
         safe_io = safe_io_path.read_text(encoding="utf-8")
-        self.assertIn("[System.IO.FileShare]::None", safe_io)
+        self.assertIn("[System.IO.FileShare]::Read", safe_io)
+        self.assertNotIn("[System.IO.FileShare]::ReadWrite", safe_io)
         self.assertIn("PilotMaxRolloutBytes", safe_io)
         self.assertIn("PilotMaxLineBytes", safe_io)
         self.assertIn("PilotMaxLineChars", safe_io)
         self.assertIn("PilotMaxRecords", safe_io)
         self.assertIn("ReparsePoint", safe_io)
+
+    def test_acceptance_binds_summary_hash_and_parsing_to_one_locked_snapshot(self) -> None:
+        acceptance = ROOT.joinpath("scripts", "PilotEvaluation.Acceptance.ps1").read_text(encoding="utf-8")
+        summary_input = acceptance.split("function Get-PilotAcceptanceSummaryInput", maxsplit=1)[1].split(
+            "function Get-PilotAcceptanceCanonicalRows", maxsplit=1
+        )[0]
+        smoke_artifact = acceptance.split("function Test-PilotSmokeArtifact", maxsplit=1)[1].split(
+            "function Invoke-PilotAcceptance", maxsplit=1
+        )[0]
+        smoke_summary = smoke_artifact.split("$Input =", maxsplit=1)[1].split(
+            "$SmokePrerequisite", maxsplit=1
+        )[0]
+
+        self.assertIn("Get-PilotLockedUtf8Snapshot", summary_input)
+        self.assertNotIn("Get-PilotLockedFileHash", summary_input)
+        self.assertNotIn("Get-PilotLockedUtf8Text", summary_input)
+        self.assertIn("Get-PilotLockedUtf8Snapshot", smoke_summary)
+        self.assertNotIn("Get-PilotLockedFileHash", smoke_summary)
+        self.assertNotIn("Get-PilotLockedUtf8Text", smoke_summary)
 
     def test_implementation_prompts_prescribe_exact_root_unittest_commands(self) -> None:
         prompt_root = ROOT / "tests" / "pilot-prompts"

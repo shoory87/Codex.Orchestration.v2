@@ -29,6 +29,18 @@ function Test-PilotReparseSafePath {
         ) {
             return $false
         }
+        $RootAncestor = $RootPath
+        while ($true) {
+            $AncestorItem = Get-Item -Force -LiteralPath $RootAncestor -ErrorAction Stop
+            if (($AncestorItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                return $false
+            }
+            $Parent = Split-Path -Parent $RootAncestor
+            if ([string]::IsNullOrWhiteSpace($Parent) -or $Parent -ceq $RootAncestor) {
+                break
+            }
+            $RootAncestor = $Parent
+        }
         $Current = $RootPath
         $Relative = $PathValue.Substring($Prefix.Length)
         $Parts = @($Relative -split '[\\/]')
@@ -54,10 +66,104 @@ function Open-PilotLockedFile {
         $Path,
         [System.IO.FileMode]::Open,
         [System.IO.FileAccess]::Read,
-        [System.IO.FileShare]::None,
+        # Permit simultaneous verified readers while refusing new writers or deleters.
+        [System.IO.FileShare]::Read,
         4096,
         [System.IO.FileOptions]::SequentialScan
     )
+}
+
+function Get-PilotLockedUtf8Text {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][long]$MaxBytes
+    )
+
+    if (-not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+        return $null
+    }
+    $Stream = $null
+    try {
+        $Stream = Open-PilotLockedFile -Path $Path
+        if ($Stream.Length -gt $MaxBytes -or -not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+            return $null
+        }
+        $Bytes = [byte[]]::new([int]$Stream.Length)
+        $Offset = 0
+        while ($Offset -lt $Bytes.Length) {
+            $Read = $Stream.Read($Bytes, $Offset, $Bytes.Length - $Offset)
+            if ($Read -le 0) {
+                return $null
+            }
+            $Offset += $Read
+        }
+        if (-not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+            return $null
+        }
+        $Text = [System.Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
+        if ($Text.StartsWith([string][char]0xFEFF, [System.StringComparison]::Ordinal)) {
+            return $Text.Substring(1)
+        }
+        return $Text
+    }
+    catch {
+        return $null
+    }
+    finally {
+        if ($null -ne $Stream) { $Stream.Dispose() }
+    }
+}
+
+function Get-PilotLockedUtf8Snapshot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][long]$MaxBytes
+    )
+
+    if (-not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+        return $null
+    }
+    $Stream = $null
+    $Hash = $null
+    try {
+        $Stream = Open-PilotLockedFile -Path $Path
+        $Size = [long]$Stream.Length
+        if ($Size -gt $MaxBytes -or -not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+            return $null
+        }
+        $Bytes = [byte[]]::new([int]$Size)
+        $Offset = 0
+        while ($Offset -lt $Bytes.Length) {
+            $Read = $Stream.Read($Bytes, $Offset, $Bytes.Length - $Offset)
+            if ($Read -le 0) {
+                return $null
+            }
+            $Offset += $Read
+        }
+        if ($Stream.Length -ne $Size -or -not (Test-PilotReparseSafePath -Root $Root -Path $Path)) {
+            return $null
+        }
+        $Hash = [System.Security.Cryptography.SHA256]::Create()
+        $Text = [System.Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
+        if ($Text.StartsWith([string][char]0xFEFF, [System.StringComparison]::Ordinal)) {
+            $Text = $Text.Substring(1)
+        }
+        return [pscustomobject]@{
+            resolved = [System.IO.Path]::GetFullPath($Path)
+            size = $Size
+            sha256 = ConvertTo-PilotHex -Bytes $Hash.ComputeHash($Bytes)
+            text = $Text
+        }
+    }
+    catch {
+        return $null
+    }
+    finally {
+        if ($Hash) { $Hash.Dispose() }
+        if ($Stream) { $Stream.Dispose() }
+    }
 }
 
 function ConvertTo-PilotHex {

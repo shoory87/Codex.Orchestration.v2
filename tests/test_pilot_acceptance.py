@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,6 +34,7 @@ class PilotAcceptanceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary_directory.name)
+        self.invoke_count = 0
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -128,9 +130,23 @@ class PilotAcceptanceTests(unittest.TestCase):
         additional_errors: tuple[str, ...] = (),
         role_profile: str = "default",
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, object], Path]:
+        self.invoke_count += 1
+        rows = [dict(row) for row in rows]
         rows_path = self.root / "rows.json"
-        result_path = self.root / f"{gate}-acceptance.json"
-        summary_path = self.root / f"{gate}-summary.csv"
+        controller_run_id = f"fixture-{gate}-{self.invoke_count}" if gate in {"smoke", "full"} else ""
+        result_directory = self.root / "pilot-results" / controller_run_id if controller_run_id else self.root
+        result_directory.mkdir(parents=True, exist_ok=True)
+        result_path = result_directory / "acceptance.json"
+        summary_path = result_directory / "summary.csv"
+        if controller_run_id:
+            for row in rows:
+                telemetry = str(row["telemetry"])
+                if not telemetry:
+                    continue
+                source = Path(telemetry)
+                destination = result_directory / source.name
+                shutil.copy2(source, destination)
+                row["telemetry"] = str(destination)
         rows_path.write_text(json.dumps(rows), encoding="utf-8")
         with summary_path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -146,7 +162,7 @@ class PilotAcceptanceTests(unittest.TestCase):
                 "PILOT_ACCEPTANCE_GATE": gate,
                 "PILOT_ACCEPTANCE_CASES": ",".join(str(case) for case in cases),
                 "PILOT_ACCEPTANCE_COMMIT": commit_sha,
-                "PILOT_ACCEPTANCE_SMOKE": "" if smoke_path is None else str(smoke_path),
+                "PILOT_ACCEPTANCE_SMOKE_RUN": "" if smoke_path is None else smoke_path.parent.name,
                 "PILOT_ACCEPTANCE_STAGE": stage,
                 "PILOT_ACCEPTANCE_SOURCE_DIRTY_BEFORE": str(source_dirty_before),
                 "PILOT_ACCEPTANCE_SOURCE_DIRTY_AFTER": str(source_dirty_after),
@@ -154,6 +170,7 @@ class PilotAcceptanceTests(unittest.TestCase):
                 "PILOT_ACCEPTANCE_MANIFEST_SAFETY": str(manifest_safety_ok),
                 "PILOT_ACCEPTANCE_ADDITIONAL_ERRORS": json.dumps(additional_errors),
                 "PILOT_ACCEPTANCE_PROFILE_ROOT": str(ROOT),
+                "PILOT_ACCEPTANCE_RESULTS_ROOT": str(self.root / "pilot-results"),
                 "PILOT_ACCEPTANCE_PROFILE": role_profile,
             }
         )
@@ -177,10 +194,12 @@ $arguments = @{
     SourceDirtyAfter = [System.Convert]::ToBoolean($env:PILOT_ACCEPTANCE_SOURCE_DIRTY_AFTER)
     CloneSafetyOk = [System.Convert]::ToBoolean($env:PILOT_ACCEPTANCE_CLONE_SAFETY)
     ManifestSafetyOk = [System.Convert]::ToBoolean($env:PILOT_ACCEPTANCE_MANIFEST_SAFETY)
+    ProfileRoot = $env:PILOT_ACCEPTANCE_PROFILE_ROOT
+    PilotResultsRoot = $env:PILOT_ACCEPTANCE_RESULTS_ROOT
     ResolvedPilotRoleProfile = (Resolve-PilotRoleProfile -Root $env:PILOT_ACCEPTANCE_PROFILE_ROOT -RoleProfile $env:PILOT_ACCEPTANCE_PROFILE)
 }
-if (-not [string]::IsNullOrWhiteSpace($env:PILOT_ACCEPTANCE_SMOKE)) {
-    $arguments.SmokeAcceptancePath = $env:PILOT_ACCEPTANCE_SMOKE
+if (-not [string]::IsNullOrWhiteSpace($env:PILOT_ACCEPTANCE_SMOKE_RUN)) {
+    $arguments.SmokeRunId = $env:PILOT_ACCEPTANCE_SMOKE_RUN
 }
 $additionalErrors = @(($env:PILOT_ACCEPTANCE_ADDITIONAL_ERRORS | ConvertFrom-Json))
 if ($additionalErrors.Count -gt 0) {
@@ -223,7 +242,10 @@ exit 1
         self.assertEqual(artifact["metrics"]["delegation"]["threshold_percent"], 70.0)
         self.assertTrue(artifact["metrics"]["delegation"]["passed"])
         self.assertEqual(len(artifact["input_summary"]["sha256"]), 64)
-        self.assertEqual(artifact["input_summary"]["path"], str(self.root / "smoke-summary.csv"))
+        self.assertEqual(
+            artifact["input_summary"]["path"],
+            str(artifact_path.parent / "summary.csv"),
+        )
         self.assertEqual(artifact["input_summary"]["commit_sha"], "a" * 40)
         self.assertEqual(json.loads(artifact_path.read_text(encoding="utf-8-sig")), artifact)
 

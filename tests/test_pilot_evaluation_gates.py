@@ -4,6 +4,7 @@ import json
 import os
 import csv
 import hashlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,6 +12,32 @@ from tests.pilot_evaluation_test_support import PilotEvaluationTestCase
 
 
 class PilotEvaluationGateTests(PilotEvaluationTestCase):
+    def directory_link_or_skip(self, link: Path, target: Path) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=True)
+            return
+        except OSError:
+            pass
+        environment = os.environ.copy()
+        environment["PILOT_WORK_LINK"] = str(link)
+        environment["PILOT_WORK_TARGET"] = str(target)
+        junction = subprocess.run(
+            (
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "New-Item -ItemType Junction -Path $env:PILOT_WORK_LINK "
+                "-Target $env:PILOT_WORK_TARGET -ErrorAction Stop | Out-Null",
+            ),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+        )
+        if junction.returncode != 0:
+            self.skipTest(f"directory links are unavailable: {junction.stderr.strip()}")
+
     def preflight_acceptance_path(self, run_id: str) -> Path:
         return self.root / "work" / "pilot-preflight-results" / run_id / "acceptance.json"
 
@@ -28,9 +55,9 @@ class PilotEvaluationGateTests(PilotEvaluationTestCase):
             self.assertFalse(self.result_dir(run_id).exists())
             self.assertFalse(self.workspace_run_dir(run_id).exists())
 
-    def write_passing_smoke_artifact(self, commit_sha: str) -> Path:
-        fixture_root = self.root / "smoke-prerequisite"
-        fixture_root.mkdir()
+    def write_passing_smoke_artifact(self, commit_sha: str, run_id: str = "known-smoke") -> Path:
+        fixture_root = self.result_dir(run_id)
+        fixture_root.mkdir(parents=True)
         profile_name = "default"
         profile_tuples = [
             {"role": "deep-reasoner", "model": "gpt-5.6-sol", "reasoning_effort": "xhigh"},
@@ -100,6 +127,8 @@ $Result = Invoke-PilotAcceptance `
     -SummaryPath $env:PILOT_SMOKE_SUMMARY `
     -CloneSafetyOk $true `
     -ManifestSafetyOk $true `
+    -ProfileRoot $env:PILOT_PROFILE_ROOT `
+    -PilotResultsRoot (Join-Path $env:PILOT_PROFILE_ROOT 'work\pilot-results') `
     -ResolvedPilotRoleProfile (Resolve-PilotRoleProfile -Root $env:PILOT_PROFILE_ROOT -RoleProfile 'default')
 if ($Result.status -cne 'passed') { throw ($Result.errors -join '; ') }
 Write-PilotAcceptanceArtifact -Result $Result -Path $env:PILOT_SMOKE_ACCEPTANCE
@@ -124,6 +153,87 @@ Write-PilotAcceptanceArtifact -Result $Result -Path $env:PILOT_SMOKE_ACCEPTANCE
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return acceptance
+
+    def test_full_preflight_accepts_only_a_controller_owned_smoke_run_id(self) -> None:
+        commit_sha = self.git("rev-parse", "HEAD").stdout.strip()
+        self.write_passing_smoke_artifact(commit_sha)
+        script = r'''
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.SafeIO.ps1')
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.Profiles.ps1')
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.Acceptance.ps1')
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.Execution.ps1')
+$profile = Resolve-PilotRoleProfile -Root $env:PILOT_GATE_ROOT -RoleProfile 'default'
+Assert-PilotPreDispatchGate `
+    -Gate full `
+    -Mode all `
+    -Cases @(1..8) `
+    -CommitSha $env:PILOT_GATE_SHA `
+    -ProfileRoot $env:PILOT_GATE_ROOT `
+    -PilotResultsRoot (Join-Path $env:PILOT_GATE_ROOT 'work\pilot-results') `
+    -SmokeRunId known-smoke `
+    -ResolvedPilotRoleProfile $profile
+'''
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "PILOT_GATE_ROOT": str(self.root),
+                "PILOT_GATE_SHA": commit_sha,
+            }
+        )
+        result = subprocess.run(
+            ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rejects_smoke_evidence_below_a_junction_work_ancestor(self) -> None:
+        commit_sha = self.git("rev-parse", "HEAD").stdout.strip()
+        self.write_passing_smoke_artifact(commit_sha)
+        work = self.root / "work"
+        target = self.root.parent / f"{self.root.name}-junction-work-target"
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        shutil.move(str(work), str(target))
+        self.directory_link_or_skip(work, target)
+        script = r'''
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.SafeIO.ps1')
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.Profiles.ps1')
+. (Join-Path $env:PILOT_GATE_ROOT 'scripts\PilotEvaluation.Acceptance.ps1')
+$errors = [System.Collections.Generic.List[string]]::new()
+$profile = Resolve-PilotRoleProfile -Root $env:PILOT_GATE_ROOT -RoleProfile 'default'
+if (Test-PilotSmokeArtifact `
+        -PilotResultsRoot (Join-Path $env:PILOT_GATE_ROOT 'work\pilot-results') `
+        -SmokeRunId known-smoke `
+        -CommitSha $env:PILOT_GATE_SHA `
+        -ProfileRoot $env:PILOT_GATE_ROOT `
+        -ResolvedPilotRoleProfile $profile `
+        -Errors $errors) {
+    throw 'junction ancestor smoke evidence was accepted'
+}
+'''
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "PILOT_GATE_ROOT": str(self.root),
+                "PILOT_GATE_SHA": commit_sha,
+            }
+        )
+        result = subprocess.run(
+            ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_rejects_reused_run_artifacts_without_removing_them(self) -> None:
         stale = self.result_dir("stale") / "old"
@@ -213,35 +323,34 @@ Write-PilotAcceptanceArtifact -Result $Result -Path $env:PILOT_SMOKE_ACCEPTANCE
             "full-missing-smoke", "full gate requires a smoke acceptance artifact"
         )
 
-    def test_full_gate_writes_pre_dispatch_evidence_for_tampered_and_different_smoke(self) -> None:
+    def test_full_gate_rejects_tampered_or_external_smoke_artifacts_before_dispatch(self) -> None:
         commit_sha = self.git("rev-parse", "HEAD").stdout.strip()
-        smoke = self.write_passing_smoke_artifact(commit_sha)
-        variants = {
-            "tampered-smoke": smoke,
-            "different-sha-smoke": smoke,
-        }
-        tampered = json.loads(smoke.read_text(encoding="utf-8-sig"))
+        tampered_smoke = self.write_passing_smoke_artifact(commit_sha, "tampered-smoke")
+        tampered = json.loads(tampered_smoke.read_text(encoding="utf-8-sig"))
         tampered["input_summary"]["canonical_rows"] += "tampered"
         tampered["input_summary"]["canonical_sha256"] = "0" * 64
-        tampered_path = smoke.with_name("tampered-acceptance.json")
-        tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
-        variants["tampered-smoke"] = tampered_path
-        wrong_sha = json.loads(smoke.read_text(encoding="utf-8-sig"))
+        tampered_smoke.write_text(json.dumps(tampered), encoding="utf-8")
+        wrong_sha_smoke = self.write_passing_smoke_artifact(commit_sha, "different-sha-smoke")
+        wrong_sha = json.loads(wrong_sha_smoke.read_text(encoding="utf-8-sig"))
         wrong_sha["commit_sha"] = "b" * 40
-        wrong_sha_path = smoke.with_name("different-sha-acceptance.json")
-        wrong_sha_path.write_text(json.dumps(wrong_sha), encoding="utf-8")
-        variants["different-sha-smoke"] = wrong_sha_path
+        wrong_sha_smoke.write_text(json.dumps(wrong_sha), encoding="utf-8")
+        external_root = self.root.parent / f"{self.root.name}-external-smoke"
+        external_root.mkdir()
+        self.addCleanup(shutil.rmtree, external_root, ignore_errors=True)
+        external_root.joinpath("acceptance.json").write_text("{}", encoding="utf-8")
+        external_root.joinpath("summary.csv").write_text("run_id\nexternal\n", encoding="utf-8")
 
-        for run_id, smoke_path in variants.items():
+        for run_id in ("tampered-smoke", "different-sha-smoke", "external-smoke"):
             with self.subTest(run_id=run_id):
                 result = self.run_runner(
                     "-Mode", "all", "-Cases", "1,2,3,4,5,6,7,8", "-Gate", "full",
-                    "-SmokeAcceptancePath", str(smoke_path), "-RunId", run_id,
+                    "-SmokeRunId", run_id, "-RunId", f"full-{run_id}",
                 )
 
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(str(self.preflight_acceptance_path(run_id)), result.stdout)
-                self.assert_preflight_failure_artifact(run_id, "smoke acceptance")
+                self.assertIn(str(self.preflight_acceptance_path(f"full-{run_id}")), result.stdout)
+                self.assert_preflight_failure_artifact(f"full-{run_id}", "smoke acceptance")
+                self.assertEqual(tuple(self.root.rglob("captured-invocation.json")), ())
 
     def test_dirty_source_writes_pre_dispatch_evidence_without_dispatch(self) -> None:
         self.root.joinpath("dirty-before-evaluation.txt").write_text("dirty\n", encoding="utf-8")

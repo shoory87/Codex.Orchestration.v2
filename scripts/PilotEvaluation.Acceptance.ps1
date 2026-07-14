@@ -156,22 +156,29 @@ function Test-PilotAcceptancePropertySet {
 }
 
 function Get-PilotAcceptanceRoleProfileEvidence {
-    param([AllowNull()][object]$ResolvedPilotRoleProfile)
+    param(
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
+        [AllowNull()][object]$ResolvedPilotRoleProfile
+    )
 
-    $ProfileType = 'PilotResolvedRoleProfile' -as [type]
-    if ($null -eq $ProfileType -or $null -eq $ResolvedPilotRoleProfile -or $ResolvedPilotRoleProfile.GetType() -ne $ProfileType) {
+    try {
+        $CanonicalProfile = Resolve-PilotCanonicalRoleProfile `
+            -Root $ProfileRoot `
+            -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+    }
+    catch {
         return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
     }
     if (
-        $ResolvedPilotRoleProfile.name -isnot [string] -or
-        [string]::IsNullOrWhiteSpace([string]$ResolvedPilotRoleProfile.name) -or
-        -not (Test-PilotAcceptanceSha256 -Value $ResolvedPilotRoleProfile.sha256)
+        $CanonicalProfile.name -isnot [string] -or
+        [string]::IsNullOrWhiteSpace([string]$CanonicalProfile.name) -or
+        -not (Test-PilotAcceptanceSha256 -Value $CanonicalProfile.sha256)
     ) {
         return [pscustomobject]@{ valid = $false; name = ''; sha256 = ''; tuples = @() }
     }
     $Tuples = [System.Collections.Generic.List[object]]::new()
     $Roles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    foreach ($Tuple in @($ResolvedPilotRoleProfile.tuples)) {
+    foreach ($Tuple in @($CanonicalProfile.tuples)) {
         if (
             $Tuple.role -isnot [string] -or
             $Tuple.model -isnot [string] -or
@@ -200,8 +207,8 @@ function Get-PilotAcceptanceRoleProfileEvidence {
     }
     return [pscustomobject]@{
         valid = $true
-        name = [string]$ResolvedPilotRoleProfile.name
-        sha256 = [string]$ResolvedPilotRoleProfile.sha256
+        name = [string]$CanonicalProfile.name
+        sha256 = [string]$CanonicalProfile.sha256
         tuples = @($Tuples)
     }
 }
@@ -315,6 +322,7 @@ function Get-PilotAcceptanceSummaryInput {
         [AllowEmptyCollection()][object[]]$Rows = @(),
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Path,
         [Parameter(Mandatory = $true)][string]$CommitSha,
+        [AllowEmptyString()][string]$SafeRoot = '',
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Errors
     )
     $CanonicalRows = Get-PilotAcceptanceCanonicalRows -Rows $Rows
@@ -326,23 +334,47 @@ function Get-PilotAcceptanceSummaryInput {
         $Valid = $false
     }
     else {
-        $ResolvedPath = (Resolve-Path -LiteralPath $Path).Path
-        $FileHash = Get-PilotAcceptanceFileHash -Path $ResolvedPath
+        $ResolvedPath = [System.IO.Path]::GetFullPath($Path)
+        $SummaryText = $null
+        if ([string]::IsNullOrWhiteSpace($SafeRoot)) {
+            $ResolvedPath = (Resolve-Path -LiteralPath $Path).Path
+            $FileHash = Get-PilotAcceptanceFileHash -Path $ResolvedPath
+            try {
+                $SummaryText = Get-Content -Raw -Encoding UTF8 -LiteralPath $ResolvedPath -ErrorAction Stop
+            }
+            catch {
+                $Errors.Add('summary CSV input cannot be parsed')
+                $Valid = $false
+            }
+        }
+        else {
+            $LockedSnapshot = Get-PilotLockedUtf8Snapshot -Root $SafeRoot -Path $ResolvedPath -MaxBytes $script:PilotMaxRolloutBytes
+            if ($null -ne $LockedSnapshot) {
+                $FileHash = $LockedSnapshot.sha256
+                $SummaryText = $LockedSnapshot.text
+            }
+        }
         if (-not (Test-PilotAcceptanceSha256 -Value $FileHash)) {
             $Errors.Add('summary CSV input hash is unavailable')
             $Valid = $false
         }
-        try {
-            $SummaryRows = @(Import-Csv -Encoding UTF8 -LiteralPath $ResolvedPath -ErrorAction Stop)
-            $SummaryCanonical = Get-PilotAcceptanceCanonicalRows -Rows $SummaryRows
-            if ($SummaryCanonical -cne $CanonicalRows) {
-                $Errors.Add('summary CSV input does not match supplied rows')
-                $Valid = $false
-            }
-        }
-        catch {
+        if ($null -eq $SummaryText) {
             $Errors.Add('summary CSV input cannot be parsed')
             $Valid = $false
+        }
+        else {
+            try {
+                $SummaryRows = @($SummaryText | ConvertFrom-Csv -ErrorAction Stop)
+                $SummaryCanonical = Get-PilotAcceptanceCanonicalRows -Rows $SummaryRows
+                if ($SummaryCanonical -cne $CanonicalRows) {
+                    $Errors.Add('summary CSV input does not match supplied rows')
+                    $Valid = $false
+                }
+            }
+            catch {
+                $Errors.Add('summary CSV input cannot be parsed')
+                $Valid = $false
+            }
         }
     }
     return [pscustomobject]@{
@@ -398,18 +430,28 @@ function Test-PilotAcceptanceCases {
 function Get-PilotAcceptanceDelegation {
     param(
         [AllowEmptyCollection()][object[]]$Rows = @(),
+        [AllowEmptyString()][string]$SafeRoot = '',
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Errors
     )
     $Eligible = 0
     $Delegated = 0
     foreach ($Row in $Rows) {
         $Path = [string](Get-PilotAcceptanceProperty -Value $Row.raw -Name 'telemetry')
-        if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        $TelemetryText = $null
+        if (-not [string]::IsNullOrWhiteSpace($Path)) {
+            if ([string]::IsNullOrWhiteSpace($SafeRoot)) {
+                try { $TelemetryText = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path -ErrorAction Stop } catch { }
+            }
+            else {
+                $TelemetryText = Get-PilotLockedUtf8Text -Root $SafeRoot -Path $Path -MaxBytes $script:PilotMaxRolloutBytes
+            }
+        }
+        if ($null -eq $TelemetryText) {
             $Errors.Add("orchestrated telemetry is missing for case $($Row.case)")
             continue
         }
         $LineNumber = 0
-        foreach ($Line in Get-Content -Encoding UTF8 -LiteralPath $Path) {
+        foreach ($Line in ($TelemetryText -split "`r?`n")) {
             $LineNumber++
             if ([string]::IsNullOrWhiteSpace($Line)) {
                 continue
@@ -440,10 +482,90 @@ function Get-PilotAcceptanceDelegation {
     }
 }
 
+function Resolve-PilotSmokeArtifactPaths {
+    param(
+        [Parameter(Mandatory = $true)][string]$PilotResultsRoot,
+        [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')][string]$SmokeRunId
+    )
+
+    $RootPath = [System.IO.Path]::GetFullPath($PilotResultsRoot)
+    if (-not (Test-Path -LiteralPath $RootPath -PathType Container)) {
+        throw 'controller-owned pilot results root is missing or unsafe.'
+    }
+    $RootItem = Get-Item -Force -LiteralPath $RootPath -ErrorAction Stop
+    if (($RootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'controller-owned pilot results root is missing or unsafe.'
+    }
+    $RunDirectory = [System.IO.Path]::GetFullPath((Join-Path $RootPath $SmokeRunId))
+    $Prefix = $RootPath.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) +
+        [System.IO.Path]::DirectorySeparatorChar
+    if (-not $RunDirectory.StartsWith($Prefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $RunDirectory -PathType Container)) {
+        throw 'controller-owned smoke run directory is missing or unsafe.'
+    }
+    $RunItem = Get-Item -Force -LiteralPath $RunDirectory -ErrorAction Stop
+    if (($RunItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'controller-owned smoke run directory is missing or unsafe.'
+    }
+    $AcceptancePath = Join-Path $RunDirectory 'acceptance.json'
+    $SummaryPath = Join-Path $RunDirectory 'summary.csv'
+    foreach ($Path in @($AcceptancePath, $SummaryPath)) {
+        if (-not (Test-PilotReparseSafePath -Root $RootPath -Path $Path)) {
+            throw 'controller-owned smoke artifacts are missing, external, or unsafe.'
+        }
+    }
+    return [pscustomobject]@{
+        root = $RootPath
+        run = $RunDirectory
+        acceptance = [System.IO.Path]::GetFullPath($AcceptancePath)
+        summary = [System.IO.Path]::GetFullPath($SummaryPath)
+    }
+}
+
+function Test-PilotSmokeTelemetryInputs {
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Rows,
+        [Parameter(Mandatory = $true)][string]$RunRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Errors
+    )
+
+    $Valid = $true
+    foreach ($Row in $Rows) {
+        if ((Get-PilotAcceptanceProperty -Value $Row -Name 'mode') -cne 'orchestrated') {
+            continue
+        }
+        $TelemetryPath = Get-PilotAcceptanceProperty -Value $Row -Name 'telemetry'
+        if ($TelemetryPath -isnot [string] -or [string]::IsNullOrWhiteSpace($TelemetryPath) -or
+            -not (Test-PilotReparseSafePath -Root $RunRoot -Path $TelemetryPath)) {
+            $Errors.Add('smoke acceptance telemetry path is external or unsafe')
+            $Valid = $false
+            continue
+        }
+        $TelemetryText = Get-PilotLockedUtf8Text -Root $RunRoot -Path $TelemetryPath -MaxBytes $script:PilotMaxRolloutBytes
+        if ($null -eq $TelemetryText) {
+            $Errors.Add('smoke acceptance telemetry cannot be read safely')
+            $Valid = $false
+            continue
+        }
+        foreach ($Line in ($TelemetryText -split "`r?`n")) {
+            if ([string]::IsNullOrWhiteSpace($Line)) { continue }
+            try { $Line | ConvertFrom-Json -ErrorAction Stop | Out-Null }
+            catch {
+                $Errors.Add('smoke acceptance telemetry is not valid JSON')
+                $Valid = $false
+                break
+            }
+        }
+    }
+    return $Valid
+}
+
 function Test-PilotSmokeArtifact {
     param(
-        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Path,
+        [Parameter(Mandatory = $true)][string]$PilotResultsRoot,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$SmokeRunId,
         [Parameter(Mandatory = $true)][string]$CommitSha,
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
         [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Errors
     )
@@ -451,12 +573,19 @@ function Test-PilotSmokeArtifact {
         $Errors.Add('current commit SHA is invalid')
         return $false
     }
-    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    if ([string]::IsNullOrWhiteSpace($SmokeRunId) -or $SmokeRunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
         $Errors.Add('full gate requires a smoke acceptance artifact')
         return $false
     }
     try {
-        $ArtifactJson = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path
+        $ArtifactPaths = Resolve-PilotSmokeArtifactPaths `
+            -PilotResultsRoot $PilotResultsRoot `
+            -SmokeRunId $SmokeRunId
+        $ArtifactJson = Get-PilotLockedUtf8Text `
+            -Root $ArtifactPaths.run `
+            -Path $ArtifactPaths.acceptance `
+            -MaxBytes 1048576
+        if ($null -eq $ArtifactJson) { throw 'unsafe smoke acceptance artifact' }
         $Artifact = $ArtifactJson | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
@@ -467,7 +596,9 @@ function Test-PilotSmokeArtifact {
         $Errors.Add('smoke acceptance artifact is not an object')
         return $false
     }
-    $ProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+    $ProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence `
+        -ProfileRoot $ProfileRoot `
+        -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
     if (-not $ProfileEvidence.valid) {
         $Errors.Add('smoke acceptance expected pilot role profile is invalid')
         return $false
@@ -535,12 +666,17 @@ function Test-PilotSmokeArtifact {
     $SummaryHash = Get-PilotAcceptanceProperty -Value $Input -Name 'sha256'
     $InputCommit = Get-PilotAcceptanceProperty -Value $Input -Name 'commit_sha'
     $RowCount = Get-PilotAcceptanceInteger -Value (Get-PilotAcceptanceProperty -Value $Input -Name 'row_count')
+    $LockedSummarySnapshot = if ($SummaryPath -is [string]) {
+        Get-PilotLockedUtf8Snapshot -Root $ArtifactPaths.run -Path $SummaryPath -MaxBytes $script:PilotMaxRolloutBytes
+    }
+    else {
+        $null
+    }
     if ($Canonical -isnot [string] -or -not (Test-PilotAcceptanceSha256 -Value $CanonicalHash) -or
         (Get-PilotAcceptanceHash -Text $Canonical) -cne $CanonicalHash -or
-        $SummaryPath -isnot [string] -or [string]::IsNullOrWhiteSpace($SummaryPath) -or
-        -not (Test-Path -LiteralPath $SummaryPath -PathType Leaf) -or
+        $SummaryPath -isnot [string] -or $SummaryPath -cne $ArtifactPaths.summary -or
         -not (Test-PilotAcceptanceSha256 -Value $SummaryHash) -or
-        (Get-PilotAcceptanceFileHash -Path $SummaryPath) -cne $SummaryHash -or
+        $null -eq $LockedSummarySnapshot -or $LockedSummarySnapshot.sha256 -cne $SummaryHash -or
         -not (Test-PilotAcceptanceSha -Value $InputCommit) -or $InputCommit -cne $CommitSha -or
         -not (Test-PilotAcceptanceIntegerValue -Value (Get-PilotAcceptanceProperty -Value $Input -Name 'row_count')) -or $RowCount -ne 6) {
         $Errors.Add('smoke acceptance input summary path, hash, or commit is invalid')
@@ -548,9 +684,14 @@ function Test-PilotSmokeArtifact {
     }
     else {
         try {
-            $SummaryRows = @(Import-Csv -Encoding UTF8 -LiteralPath $SummaryPath -ErrorAction Stop)
+            $SummaryText = $LockedSummarySnapshot.text
+            if ($null -eq $SummaryText) { throw 'unsafe smoke summary CSV' }
+            $SummaryRows = @($SummaryText | ConvertFrom-Csv -ErrorAction Stop)
             if ((Get-PilotAcceptanceCanonicalRows -Rows $SummaryRows) -cne $Canonical) {
                 $Errors.Add('smoke acceptance canonical rows do not match summary CSV')
+                $Valid = $false
+            }
+            if (-not (Test-PilotSmokeTelemetryInputs -Rows $SummaryRows -RunRoot $ArtifactPaths.run -Errors $Errors)) {
                 $Valid = $false
             }
         }
@@ -560,12 +701,12 @@ function Test-PilotSmokeArtifact {
         }
     }
     $SmokePrerequisite = Get-PilotAcceptanceProperty -Value $Artifact -Name 'smoke_prerequisite'
-    if (-not (Test-PilotAcceptancePropertySet -Value $SmokePrerequisite -Expected @('required', 'passed', 'path')) -or
+    if (-not (Test-PilotAcceptancePropertySet -Value $SmokePrerequisite -Expected @('required', 'passed', 'run_id')) -or
         (Get-PilotAcceptanceProperty -Value $SmokePrerequisite -Name 'required') -isnot [bool] -or
         (Get-PilotAcceptanceProperty -Value $SmokePrerequisite -Name 'required') -ne $false -or
         (Get-PilotAcceptanceProperty -Value $SmokePrerequisite -Name 'passed') -isnot [bool] -or
         (Get-PilotAcceptanceProperty -Value $SmokePrerequisite -Name 'passed') -ne $true -or
-        (Get-PilotAcceptanceProperty -Value $SmokePrerequisite -Name 'path') -isnot [string]) {
+        (Get-PilotAcceptanceProperty -Value $SmokePrerequisite -Name 'run_id') -isnot [string]) {
         $Errors.Add('smoke acceptance prerequisite fields are invalid')
         $Valid = $false
     }
@@ -662,6 +803,8 @@ function Test-PilotSmokeArtifact {
             -SourceDirtyAfter $false `
             -CloneSafetyOk $true `
             -ManifestSafetyOk $true `
+            -ProfileRoot $ProfileRoot `
+            -PilotResultsRoot $ArtifactPaths.run `
             -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
         if ($Recomputed.status -cne 'passed' -or
             ($Recomputed.metrics | ConvertTo-Json -Depth 8 -Compress) -cne ($Metrics | ConvertTo-Json -Depth 8 -Compress) -or
@@ -693,7 +836,9 @@ function Invoke-PilotAcceptance {
         [bool]$SourceDirtyAfter = $false,
         [bool]$CloneSafetyOk = $false,
         [bool]$ManifestSafetyOk = $false,
-        [string]$SmokeAcceptancePath = '',
+        [Parameter(Mandatory = $true)][string]$ProfileRoot,
+        [Parameter(Mandatory = $true)][string]$PilotResultsRoot,
+        [AllowEmptyString()][string]$SmokeRunId = '',
         [AllowNull()][object]$ResolvedPilotRoleProfile = $null,
         [AllowEmptyCollection()][string[]]$AdditionalErrors = @()
     )
@@ -703,7 +848,9 @@ function Invoke-PilotAcceptance {
             $Errors.Add($AdditionalError)
         }
     }
-    $ProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
+    $ProfileEvidence = Get-PilotAcceptanceRoleProfileEvidence `
+        -ProfileRoot $ProfileRoot `
+        -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile
     if (-not $ProfileEvidence.valid) {
         $Errors.Add('resolved pilot role profile evidence is missing or invalid')
     }
@@ -712,6 +859,7 @@ function Invoke-PilotAcceptance {
         -Rows $Rows `
         -Path $SummaryPath `
         -CommitSha $CommitSha `
+        -SafeRoot $(if ($Gate -in @('smoke', 'full')) { $PilotResultsRoot } else { '' }) `
         -Errors $Errors
     $StagePassed = $Stage -ceq 'post-dispatch'
     if (-not $StagePassed) {
@@ -821,7 +969,10 @@ function Invoke-PilotAcceptance {
     if (-not $LatencyPassed) {
         $Errors.Add('median latency is invalid or more than 25 percent above baseline')
     }
-    $Delegation = Get-PilotAcceptanceDelegation -Rows $Orchestrated -Errors $Errors
+    $Delegation = Get-PilotAcceptanceDelegation `
+        -Rows $Orchestrated `
+        -SafeRoot $(if ($Gate -in @('smoke', 'full')) { $PilotResultsRoot } else { '' }) `
+        -Errors $Errors
     $DelegationPassed = $RowsValid -and $null -ne $Delegation.percentage -and $Delegation.percentage -ge 70.0
     if (-not $DelegationPassed) {
         $Errors.Add('Terra/Luna delegation is below 70 percent or invalid')
@@ -844,8 +995,10 @@ function Invoke-PilotAcceptance {
     $SmokeErrors = [System.Collections.Generic.List[string]]::new()
     $SmokePassed = if ($Gate -eq 'full') {
         Test-PilotSmokeArtifact `
-            -Path $SmokeAcceptancePath `
+            -PilotResultsRoot $PilotResultsRoot `
+            -SmokeRunId $SmokeRunId `
             -CommitSha $CommitSha `
+            -ProfileRoot $ProfileRoot `
             -ResolvedPilotRoleProfile $ResolvedPilotRoleProfile `
             -Errors $SmokeErrors
     }
@@ -885,7 +1038,7 @@ function Invoke-PilotAcceptance {
             canonical_sha256 = $SummaryInput.canonical_sha256
         }
         smoke_prerequisite = [pscustomobject]@{
-            required = $Gate -eq 'full'; passed = $SmokePassed; path = $SmokeAcceptancePath
+            required = $Gate -eq 'full'; passed = $SmokePassed; run_id = $SmokeRunId
         }
         metrics = [pscustomobject]@{
             matrix = [pscustomobject]@{ passed = $MatrixValid; numerator = $Rows.Count; denominator = $ExpectedKeys.Count }
